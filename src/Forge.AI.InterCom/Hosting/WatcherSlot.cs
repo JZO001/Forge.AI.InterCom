@@ -93,8 +93,16 @@ internal sealed class WatcherSlot : IDisposable
     /// <param name="stuck">How long a file of the slot may stay blocked before the mailbox counts as unusable.</param>
     /// <param name="time">The wall clock: every wait here is operational, not a protocol time.</param>
     /// <param name="cancellationToken">Stops the waiting.</param>
-    public static async Task<(ClaimOutcome Outcome, WatcherSlot? Slot, WatcherInstance? Other)> ClaimAsync(
+    public static Task<(ClaimOutcome Outcome, WatcherSlot? Slot, WatcherInstance? Other)> ClaimAsync(
         string folder, bool replace, TimeSpan replaceWait, TimeSpan stuck, TimeProvider time,
+        CancellationToken cancellationToken) =>
+        ClaimAsync(folder, replace, replaceWait, stuck, time, published: null, cancellationToken);
+
+    /// <summary>The claim above, with a test's look at the moment a replacer can first see the new id:
+    /// <paramref name="published"/> is called right after the instance file is written, before the claim
+    /// returns.</summary>
+    internal static async Task<(ClaimOutcome Outcome, WatcherSlot? Slot, WatcherInstance? Other)> ClaimAsync(
+        string folder, bool replace, TimeSpan replaceWait, TimeSpan stuck, TimeProvider time, Func<Task>? published,
         CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(folder);
@@ -150,16 +158,22 @@ internal sealed class WatcherSlot : IDisposable
 
         try
         {
+            // Every request left now names an instance that no longer holds the slot: a replacer killed before it
+            // withdrew its own, or one still waiting for a watcher that has gone. Neither can stop anybody. They go
+            // before the new id is out (Aurora, letter 79): a request for the new id, written as soon as a replacer
+            // sees it, is valid and must stay. One for an old id that comes later stops nobody either.
+            foreach (var leftover in StopRequests(folder, "*"))
+            {
+                TryDelete(leftover);
+            }
+
             var instance = new WatcherInstance(Guid.NewGuid().ToString("N"), Environment.ProcessId,
                 time.GetUtcNow());
             await WriteAtomicallyAsync(Path.Combine(folder, InstanceFile), instance.Format(), stuck, cancellationToken)
                 .ConfigureAwait(false);
-
-            // Every request left now names an instance that no longer holds the slot: a replacer killed before it
-            // withdrew its own, or one still waiting for a watcher that has gone. Neither can stop anybody.
-            foreach (var leftover in StopRequests(folder, "*"))
+            if (published is not null)
             {
-                TryDelete(leftover);
+                await published().ConfigureAwait(false);
             }
 
             return (ClaimOutcome.Claimed, new WatcherSlot(held, folder, instance), null);

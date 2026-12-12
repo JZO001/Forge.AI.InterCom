@@ -273,6 +273,38 @@ public sealed class WatcherSlotTests : IDisposable
     }
 
     [Fact]
+    public async Task AReplacerAskingANewWatcherAsSoonAsItsIdIsOut_ShouldBeHeard()
+    {
+        // Aurora, letter 79: the claim removed the leftover requests only after publishing the new id, so a replacer
+        // that read the id at once and asked it to go lost its request, and ended BUSY. B starts right after the
+        // publishing, and the claim waits until B's request is there.
+        Task<(ClaimOutcome Outcome, WatcherSlot? Slot, WatcherInstance? Other)>? b = null;
+        var (outcome, a, _) = await WatcherSlot.ClaimAsync(_folder, replace: false, Short, TimeSpan.FromSeconds(10),
+            TimeProvider.System, async () =>
+            {
+                b = Claim(replace: true, TimeSpan.FromSeconds(10));
+                for (var attempt = 0; attempt < 500 && !StopRequests.Any(); attempt++)
+                {
+                    await Task.Delay(10);
+                }
+            }, CancellationToken.None);
+        outcome.ShouldBe(ClaimOutcome.Claimed);
+
+        bool heard;
+        using (a)
+        {
+            heard = a!.StopRequested();
+        }
+
+        var (replaced, slot, _) = await b!;
+        using (slot)
+        {
+            heard.ShouldBeTrue("the request for the new id came after the cleanup, and stays");
+            replaced.ShouldBe(ClaimOutcome.Claimed);
+        }
+    }
+
+    [Fact]
     public async Task TwoReplacesAtOnce_ShouldLeaveExactlyOneWatcher()
     {
         var (_, a, _) = await Claim(replace: false);
