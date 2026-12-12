@@ -206,10 +206,11 @@ internal static class RequesterCommands
     }
 
     /// <summary>
-    /// Reports the reviewer's new final answers and unmarked letters, once each, until the time is up (TIMEOUT), the
-    /// first one with <c>--once</c>, or a <c>--replace</c> that names this watcher (REPLACED). Letters that were
-    /// unread when it started are reported in its first round. An unmarked letter is reported once it has stopped
-    /// changing for <c>settleSeconds</c>; a marked one appears whole, by a rename.
+    /// Reports the reviewer's new final answers and unmarked letters (NEW), and the late receipts of open requests
+    /// (LATE-RECEIPT), once each, until the time is up (TIMEOUT), the first one with <c>--once</c>, or a
+    /// <c>--replace</c> that names this watcher (REPLACED). Letters that were unread when it started are reported in
+    /// its first round. An unmarked letter is reported once it has stopped changing for <c>settleSeconds</c>; a marked
+    /// one appears whole, by a rename.
     /// </summary>
     private static async Task<int> WatchAsync(Arguments arguments, Session session, CancellationToken cancellationToken)
     {
@@ -272,6 +273,19 @@ internal static class RequesterCommands
                 var now = time.GetUtcNow();
                 var letters = session.Mailbox.ReadLetters();
                 ReportUnreadable(session, letters, now, after, unreadable);
+                foreach (var (receipt, request, deadline) in LateReceipts(session, letters, after, read))
+                {
+                    if (reported.Add(receipt.FileName))
+                    {
+                        session.Line($"LATE-RECEIPT {receipt.FileName} for {request.FileName} " +
+                            $"deadline={Output.Time(deadline)}");
+                        if (once)
+                        {
+                            return ExitCodes.Done;
+                        }
+                    }
+                }
+
                 foreach (var letter in letters.Where(letter => session.IsReadable(letter) &&
                              letter.Name.Number > after && !read.Contains(letter.FileName) &&
                              !reported.Contains(letter.FileName)))
@@ -377,8 +391,28 @@ internal static class RequesterCommands
         arguments.Done(0, 0, "next");
         var letters = Directory.Exists(session.Mailbox.Path) ? session.Mailbox.ReadLetters() : [];
         var number = letters.Select(letter => letter.Name.Number).DefaultIfEmpty(0).Max() + 1;
-        session.Line(new LetterName(number, session.Me.Id, session.Other.Id).FileName);
+        session.Line($"NEXT {new LetterName(number, session.Me.Id, session.Other.Id).FileName}");
         return ExitCodes.Done;
+    }
+
+    /// <summary>
+    /// The late receipts of this participant's open requests (plan, chapter 4): a receipt published after the receipt
+    /// window, when the requester's <c>wait</c> has already ended with NO-RECEIPT, so nobody else tells that the
+    /// reviewer works on the request after all, and by when its answer is due. Decided from the publish times; left
+    /// out once marked read, once the request is answered, and at or below <c>--after</c>.
+    /// </summary>
+    private static IEnumerable<(Letter Receipt, Letter Request, DateTimeOffset Deadline)> LateReceipts(
+        Session session, IReadOnlyList<Letter> letters, int after, HashSet<string> read)
+    {
+        foreach (var request in letters.Where(session.IsMyRequest))
+        {
+            var state = RequestState.Evaluate(request, letters, session.Times);
+            if (state.ReceiptLate && state.IsOpen && state.Receipt!.Name.Number > after &&
+                !read.Contains(state.Receipt.FileName))
+            {
+                yield return (state.Receipt, request, state.Deadline);
+            }
+        }
     }
 
     /// <summary>

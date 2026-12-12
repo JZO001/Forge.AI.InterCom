@@ -22,7 +22,7 @@ A .NET tool for letters between two AI agents in a shared mailbox: a requester (
 
 ## The mailbox
 
-`Documents\Forge.AI.InterCom\<name>`, where the name comes from the solution file at the repository's root (so the main checkout, every worktree and every subfolder share one mailbox), or from `mailboxName` in `forge-intercom.json`. `FORGE_INTERCOM_MAILBOX` sets a full path instead.
+`Documents\Forge.AI.InterCom\<name>`, where the name comes from the solution file at the repository's root (so the main checkout, every worktree and every subfolder share one mailbox), else from the main checkout's folder name, or from `mailboxName` in `forge-intercom.json`. `FORGE_INTERCOM_MAILBOX` sets a full path instead. A worktree of a bare repository or of a separate git folder has no main checkout that its files name: without a solution file at its root it needs `mailboxName`. Nothing is guessed: two sides must never look at two mailboxes, so a relative path in `mailboxRoot` or in the environment is an error, and so is an account without a Documents folder that sets no root.
 
 ## The requester's commands
 
@@ -35,7 +35,21 @@ dotnet forge-intercom read <letter>...
 dotnet forge-intercom next
 ```
 
-Every command writes one event per line with a fixed prefix (`SENT`, `WAITING`, `RECEIPT`, `PROGRESS`, `REPLY`, `NO-RECEIPT`, `NO-REPLY`, `ALSO`, `NEW`, `TIMEOUT`, `RUNNING`, `REPLACED`, `BUSY`, `MAILBOX`, `OPEN`, `UNREAD`, `UNREADABLE`, `QUIET`). The exit code is 0 for every regular outcome, a negative protocol outcome included, 1 for a wrong call, and 2 when the tool cannot do its job (an unusable mailbox, or `BUSY`).
+Every command writes one event per line, at once, with a fixed upper-case prefix:
+
+| Command | Lines |
+| --- | --- |
+| `send` | `SENT <letter> sent=<time>`; with `--wait`, then the lines of `wait` |
+| `wait` | `WAITING <request>`, then `RECEIPT <letter> sent=<time>` (with `(late)` after the window), `PROGRESS <letter> until <time>`, `ALSO <letter>` for another letter of the reviewer meanwhile, and one closing line: `REPLY <letter>`, `NO-RECEIPT …` or `NO-REPLY …` |
+| `watch` | `MAILBOX <path> (<rule>)`, `WATCHING <path> until <time> …`, then `NEW <letter>[: <title>]`, `LATE-RECEIPT <receipt> for <request> deadline=<time>` (the reviewer acknowledged after the window, when `wait` had already said `NO-RECEIPT`), `UNREADABLE <letter>: …`, and one closing line: `TIMEOUT …`, `REPLACED …`, or at the start `RUNNING pid=… instance=… since=…` or `BUSY …` |
+| `status` | `MAILBOX …`, `WATCH none` or `WATCH running pid=…`, `UNREAD <letter>…`, `OPEN <request> <stage> deadline=<time>[ expired]`, `QUIET …` |
+| `read` | `READ <letter>...` |
+| `next` | `NEXT <letter>` |
+| any | `ERROR …` (a wrong call, or an unexpected fault), `MAILBOX-ERROR …` (the mailbox cannot be used), `STOPPED` (cancelled) |
+
+A letter published at a deadline itself is in time: `wait` decides `NO-RECEIPT` or `NO-REPLY`, and `status` says `expired`, only once the deadline has passed.
+
+The exit code is 0 for every regular outcome, a negative protocol outcome and `RUNNING` included, 1 for a wrong call (`ERROR`), and 2 when the tool cannot do its job (`MAILBOX-ERROR`, `BUSY`, an unexpected fault). The line tells the outcome, not the code. `help` prints the usage.
 
 ## Settings
 
@@ -55,7 +69,7 @@ Every command writes one event per line with a fixed prefix (`SENT`, `WAITING`, 
 | `replaceSeconds` | 10 | `FORGE_INTERCOM_REPLACE_SECONDS` |
 | `stuckSeconds` | 30 | `FORGE_INTERCOM_STUCK_SECONDS` |
 
-Numbers use a dot for decimals, whatever the machine's culture. Every time is a finite number of at most 7 days; `pollMilliseconds` is a whole number, and `replaceSeconds` is at least two polls long. A value out of range is a wrong call.
+Numbers use a dot for decimals, whatever the machine's culture. Every time is a finite number of at most 7 days; `pollMilliseconds` is a whole number, and `replaceSeconds` is at least two polls long. A value out of range is a wrong call. `mailboxRoot` is an absolute path; environment variables in it (`%NAME%`) are expanded.
 
 ## Licence
 

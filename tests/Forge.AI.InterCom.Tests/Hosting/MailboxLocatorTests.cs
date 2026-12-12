@@ -4,8 +4,9 @@ namespace Forge.AI.InterCom.Tests.Hosting;
 
 /// <summary>
 /// The mailbox from every starting point of a repository (plan, chapters 5 and 10): the main checkout, a nested
-/// solution's folder, a worktree, a worktree of a branch older than the settings file. The git layout is built from
-/// files, the way git writes it, so no git process runs.
+/// solution's folder, a worktree, a worktree of a branch older than the settings file. The git layouts are built from
+/// files, the way git writes them (measured with git on 2026-12-12), so no git process runs. The solution is named
+/// unlike the repository's folder, so a test tells the solution rule from the main checkout's name.
 /// </summary>
 public sealed class MailboxLocatorTests : IDisposable
 {
@@ -16,12 +17,12 @@ public sealed class MailboxLocatorTests : IDisposable
 
     public void Dispose() => _temp.Dispose();
 
-    /// <summary>Repo/.git, Repo/Repo.slnx, Repo/POC/OrderDesk.slnx, and a worktree Repo-branch.</summary>
+    /// <summary>Repo/.git, Repo/Product.slnx, Repo/POC/OrderDesk.slnx, and a worktree Repo-branch.</summary>
     private (string Main, string Worktree) Repository(bool worktreeHasSolution = true)
     {
         var main = _temp.CreateFolder("Repo");
         _temp.CreateFolder("Repo", ".git", "worktrees", "Repo-branch");
-        _temp.WriteFile("Repo/Repo.slnx", "<Solution />");
+        _temp.WriteFile("Repo/Product.slnx", "<Solution />");
         _temp.WriteFile("Repo/POC/OrderDesk.slnx", "<Solution />");
         _temp.CreateFolder("Repo", "POC", "Eval");
         var worktree = _temp.CreateFolder("Repo-branch");
@@ -29,16 +30,33 @@ public sealed class MailboxLocatorTests : IDisposable
         _temp.WriteFile("Repo/.git/worktrees/Repo-branch/commondir", "../..\n");
         if (worktreeHasSolution)
         {
-            _temp.WriteFile("Repo-branch/Repo.slnx", "<Solution />");
+            _temp.WriteFile("Repo-branch/Product.slnx", "<Solution />");
         }
 
         return (main, worktree);
     }
 
-    private MailboxLocation Resolve(string start, Dictionary<string, string?>? environment = null)
+    /// <summary>A worktree whose common git folder is not named <c>.git</c>: a bare repository's, or a separate git
+    /// folder's.</summary>
+    private string WorktreeOfABareRepository(bool hasSolution)
+    {
+        _temp.CreateFolder("Bare.git", "worktrees", "Bare-branch");
+        _temp.WriteFile("Bare.git/worktrees/Bare-branch/commondir", "../..\n");
+        var worktree = _temp.CreateFolder("Bare-branch");
+        _temp.WriteFile("Bare-branch/.git", $"gitdir: {_temp.Combine("Bare.git", "worktrees", "Bare-branch")}\n");
+        if (hasSolution)
+        {
+            _temp.WriteFile("Bare-branch/Product.slnx", "<Solution />");
+        }
+
+        return worktree;
+    }
+
+    private MailboxLocation Resolve(string start, Dictionary<string, string?>? environment = null,
+        string? documents = null)
     {
         Func<string, string?> lookup = name => environment?.GetValueOrDefault(name);
-        var context = new ToolContext(start, lookup, _documents, TimeProvider.System, TextReader.Null,
+        var context = new ToolContext(start, lookup, documents ?? _documents, TimeProvider.System, TextReader.Null,
             TextWriter.Null);
         var file = MailboxLocator.FindSettingsFile(start);
         return MailboxLocator.Resolve(context, file, Settings.Load(file, lookup));
@@ -51,7 +69,10 @@ public sealed class MailboxLocatorTests : IDisposable
     {
         var (main, _) = Repository();
 
-        Resolve(main).Path.ShouldBe(Expected("Repo"));
+        var location = Resolve(main);
+
+        location.Path.ShouldBe(Expected("Product"));
+        location.Source.ShouldBe("solution file");
     }
 
     [Fact]
@@ -59,8 +80,8 @@ public sealed class MailboxLocatorTests : IDisposable
     {
         var (main, _) = Repository();
 
-        Resolve(Path.Combine(main, "POC", "Eval")).Path.ShouldBe(Expected("Repo"));
-        Resolve(Path.Combine(main, "POC")).Path.ShouldBe(Expected("Repo"));
+        Resolve(Path.Combine(main, "POC", "Eval")).Path.ShouldBe(Expected("Product"));
+        Resolve(Path.Combine(main, "POC")).Path.ShouldBe(Expected("Product"));
     }
 
     [Fact]
@@ -68,7 +89,7 @@ public sealed class MailboxLocatorTests : IDisposable
     {
         var (_, worktree) = Repository();
 
-        Resolve(worktree).Path.ShouldBe(Expected("Repo"));
+        Resolve(worktree).Path.ShouldBe(Expected("Product"));
     }
 
     [Fact]
@@ -80,6 +101,37 @@ public sealed class MailboxLocatorTests : IDisposable
 
         location.Path.ShouldBe(Expected("Repo"));
         location.Source.ShouldBe("git main checkout");
+    }
+
+    [Fact]
+    public void ACheckoutWithASeparateGitFolder_ShouldBeItsOwnMainCheckout()
+    {
+        // `git init --separate-git-dir`, and a submodule: a .git file without a commondir.
+        _temp.CreateFolder("store", "Separate.gitdir");
+        var checkout = _temp.CreateFolder("Separate");
+        _temp.WriteFile("Separate/.git", $"gitdir: {_temp.Combine("store", "Separate.gitdir")}\n");
+        _temp.CreateFolder("Super", ".git", "modules", "sub");
+        var submodule = _temp.CreateFolder("Super", "sub");
+        _temp.WriteFile("Super/sub/.git", "gitdir: ../.git/modules/sub\n");
+
+        Resolve(checkout).Path.ShouldBe(Expected("Separate"));
+        Resolve(submodule).Path.ShouldBe(Expected("sub"));
+    }
+
+    [Fact]
+    public void AWorktreeOfABareRepository_ShouldUseItsSolution()
+    {
+        var worktree = WorktreeOfABareRepository(hasSolution: true);
+
+        Resolve(worktree).Path.ShouldBe(Expected("Product"));
+    }
+
+    [Fact]
+    public void AWorktreeOfABareRepositoryWithoutASolution_ShouldFailRatherThanUseItsOwnName()
+    {
+        var worktree = WorktreeOfABareRepository(hasSolution: false);
+
+        Should.Throw<InterComException>(() => Resolve(worktree)).Message.ShouldContain("bare repository");
     }
 
     [Fact]
@@ -117,21 +169,66 @@ public sealed class MailboxLocatorTests : IDisposable
     }
 
     [Fact]
-    public void ARelativeMailboxRoot_ShouldBeRelativeToTheSettingsFile()
+    public void AnAbsoluteMailboxRoot_ShouldBeUsedWithItsEnvironmentVariablesExpanded()
     {
+        var (main, _) = Repository();
+        var variable = "FORGE_INTERCOM_TEST_ROOT_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, _temp.Path);
+        try
+        {
+            File.WriteAllText(Path.Combine(main, "forge-intercom.json"),
+                $$"""{ "mailboxRoot": "%{{variable}}%/boxes", "mailboxName": "Repo" }""");
+
+            Resolve(Path.Combine(main, "POC")).Path.ShouldBe(_temp.Combine("boxes", "Repo"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void ARelativeMailboxRoot_ShouldBeAWrongCall()
+    {
+        // Each worktree's settings file would resolve it against its own folder: two sides, two mailboxes.
         var (main, _) = Repository();
         File.WriteAllText(Path.Combine(main, "forge-intercom.json"),
             """{ "mailboxRoot": "../boxes", "mailboxName": "Repo" }""");
 
-        Resolve(Path.Combine(main, "POC")).Path.ShouldBe(_temp.Combine("boxes", "Repo"));
+        var exception = Should.Throw<InterComException>(() => Resolve(Path.Combine(main, "POC")));
+
+        exception.ExitCode.ShouldBe(ExitCodes.WrongCall);
+        exception.Message.ShouldContain("not an absolute path");
+    }
+
+    [Theory]
+    [InlineData("FORGE_INTERCOM_MAILBOX")]
+    [InlineData("FORGE_INTERCOM_MAILBOX_ROOT")]
+    public void ARelativePathInTheEnvironment_ShouldBeAWrongCall(string variable)
+    {
+        var (main, _) = Repository();
+
+        Should.Throw<InterComException>(() => Resolve(main, new() { [variable] = "boxes" })).Message
+            .ShouldContain("not an absolute path");
+    }
+
+    [Fact]
+    public void WithoutADocumentsFolder_ShouldAskForTheRoot()
+    {
+        var (main, _) = Repository();
+
+        Should.Throw<InterComException>(() => Resolve(main, documents: string.Empty)).Message
+            .ShouldContain("no Documents folder");
+        Resolve(main, new() { ["FORGE_INTERCOM_MAILBOX_ROOT"] = _temp.Combine("boxes") }, string.Empty).Path
+            .ShouldBe(_temp.Combine("boxes", "Product"));
     }
 
     [Fact]
     public void SeveralSolutions_ShouldUseTheOneNamedLikeTheRepository()
     {
         var (main, worktree) = Repository();
-        _temp.WriteFile("Repo/Other.sln", "");
-        _temp.WriteFile("Repo-branch/Other.slnx", "");
+        _temp.WriteFile("Repo/Repo.sln", "");
+        _temp.WriteFile("Repo-branch/Repo.slnx", "");
 
         Resolve(main).Path.ShouldBe(Expected("Repo"));
         Resolve(worktree).Path.ShouldBe(Expected("Repo"));

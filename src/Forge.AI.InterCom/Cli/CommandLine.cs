@@ -16,7 +16,8 @@ internal static class CommandLine
           send <draft | -> [--wait]   publish a request; with --wait, wait for its answer
           wait <request>              wait for a request's answer: RECEIPT, PROGRESS, then REPLY, NO-RECEIPT or NO-REPLY
           watch [--minutes N] [--once] [--after N] [--replace]
-                                      report the reviewer's new letters (NEW) until TIMEOUT
+                                      report the reviewer's new letters (NEW) and late receipts
+                                      (LATE-RECEIPT) until TIMEOUT
           status                      the watcher, the unread letters, the open requests and their deadlines
           read <letter>...            mark letters read
           next                        the next free letter name

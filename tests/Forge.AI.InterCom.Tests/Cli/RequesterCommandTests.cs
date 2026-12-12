@@ -392,7 +392,90 @@ public sealed class RequesterCommandTests : IDisposable
             .ShouldBe("READ 02_reviewer_to_requester.md");
         (await _tool.RunAsync("status")).Lines
             .ShouldAllBe(line => !line.StartsWith("UNREAD", StringComparison.Ordinal));
-        (await _tool.RunAsync("next")).Lines.Single().ShouldBe("03_requester_to_reviewer.md");
+        (await _tool.RunAsync("next")).Lines.Single().ShouldBe("NEXT 03_requester_to_reviewer.md");
+    }
+
+    [Fact]
+    public async Task Watch_ALateReceipt_ShouldBeReportedWithTheNewDeadline()
+    {
+        await SendAsync();
+        FromReviewer(2, LetterHeader.ForReceipt(Request(1), At(25)));
+        _clock.Now = At(26);
+
+        var (code, lines) = await _tool.RunAsync("watch --once");
+
+        code.ShouldBe(ExitCodes.Done);
+        lines[^1].ShouldBe("LATE-RECEIPT 02_reviewer_to_requester.md for 01_requester_to_reviewer.md " +
+            "deadline=2026-12-12T10:45:00Z");
+    }
+
+    [Fact]
+    public async Task Watch_ALateReceipt_ShouldBeReportedOncePerRunUntilReadOrAnswered()
+    {
+        await SendAsync();
+        FromReviewer(2, LetterHeader.ForReceipt(Request(1), At(25)));
+        _clock.Now = At(26);
+        var receipt = "LATE-RECEIPT 02_reviewer_to_requester.md";
+
+        async Task<IReadOnlyList<string>> WatchAWhile()
+        {
+            using var stop = new CancellationTokenSource();
+            var (run, output) = _tool.Start("watch --minutes 30", stop.Token);
+            await output.WaitForAsync("WATCHING", Patience);
+            await StillRunning(run);
+            await stop.CancelAsync();
+            await Finish(run);
+            return output.Lines;
+        }
+
+        (await WatchAWhile()).Count(line => line.StartsWith(receipt, StringComparison.Ordinal)).ShouldBe(1);
+        (await WatchAWhile()).Count(line => line.StartsWith(receipt, StringComparison.Ordinal)).ShouldBe(1,
+            "a restarted watcher reports it again, like an unread letter");
+
+        await _tool.RunAsync("read 02_reviewer_to_requester.md");
+        (await WatchAWhile()).ShouldNotContain(line => line.StartsWith(receipt, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Watch_ALateReceiptAtOrBelowAfter_ShouldNotBeReported()
+    {
+        await SendAsync();
+        FromReviewer(2, LetterHeader.ForReceipt(Request(1), At(25)));
+        FromReviewer(3, header: null, "By hand");
+        _clock.Now = At(26);
+
+        var (_, lines) = await _tool.RunAsync("watch --after 2 --once");
+
+        lines[^1].ShouldBe("NEW 03_reviewer_to_requester.md: By hand");
+        lines.ShouldNotContain(line => line.StartsWith("LATE-RECEIPT", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Watch_AReceiptInTime_ShouldNotBeReported()
+    {
+        await SendAsync();
+        FromReviewer(2, LetterHeader.ForReceipt(Request(1), At(0.5)));
+        FromReviewer(3, header: null, "By hand");
+        _clock.Now = At(5);
+
+        var (_, lines) = await _tool.RunAsync("watch --once");
+
+        lines[^1].ShouldBe("NEW 03_reviewer_to_requester.md: By hand");
+        lines.ShouldNotContain(line => line.StartsWith("LATE-RECEIPT", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Watch_ALateReceiptOfAnAnsweredRequest_ShouldNotBeReported()
+    {
+        await SendAsync();
+        FromReviewer(2, LetterHeader.ForReceipt(Request(1), At(25)));
+        FromReviewer(3, LetterHeader.ForReply(Request(1), At(30)), "Late answer");
+        _clock.Now = At(31);
+
+        var (_, lines) = await _tool.RunAsync("watch --once");
+
+        lines[^1].ShouldBe("NEW 03_reviewer_to_requester.md: Late answer");
+        lines.ShouldNotContain(line => line.StartsWith("LATE-RECEIPT", StringComparison.Ordinal));
     }
 
     [Fact]

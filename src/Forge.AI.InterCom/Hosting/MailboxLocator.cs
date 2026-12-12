@@ -48,13 +48,14 @@ internal static class MailboxLocator
     {
         if (context.Environment("FORGE_INTERCOM_MAILBOX") is { Length: > 0 } explicitPath)
         {
-            return new MailboxLocation(Path.GetFullPath(explicitPath), settingsFile, "FORGE_INTERCOM_MAILBOX");
+            return new MailboxLocation(Absolute(explicitPath, "FORGE_INTERCOM_MAILBOX"), settingsFile,
+                "FORGE_INTERCOM_MAILBOX");
         }
 
         var root = settings.MailboxRoot is { Length: > 0 } configuredRoot
-            ? Path.GetFullPath(Environment.ExpandEnvironmentVariables(configuredRoot),
-                settingsFile is null ? context.StartDirectory : Path.GetDirectoryName(settingsFile)!)
-            : Path.Combine(context.DocumentsFolder, RootFolderName);
+            ? Absolute(Environment.ExpandEnvironmentVariables(configuredRoot),
+                "mailboxRoot (or FORGE_INTERCOM_MAILBOX_ROOT)")
+            : Path.Combine(DocumentsFolder(context), RootFolderName);
 
         if (settings.MailboxName is { Length: > 0 } name)
         {
@@ -83,21 +84,26 @@ internal static class MailboxLocator
             throw NotFound(startDirectory);
         }
 
-        var mainName = git.MainCheckout is null ? Path.GetFileName(git.TopLevel) : Path.GetFileName(git.MainCheckout);
+        var mainName = git.MainCheckout is null ? null : Path.GetFileName(git.MainCheckout);
         var solution = SolutionName(git.TopLevel, mainName);
         if (solution is not null)
         {
             return (solution, "solution file");
         }
 
-        return (mainName, "git main checkout");
+        return mainName is not null
+            ? (mainName, "git main checkout")
+            : throw InterComException.WrongCall(
+                $"No mailbox: {git.TopLevel} is a worktree of a bare repository or of a separate git folder, whose " +
+                "files do not name the main checkout, and it has no solution file at its root. Set mailboxName in " +
+                $"{Settings.FileName}, or FORGE_INTERCOM_MAILBOX.");
     }
 
     /// <summary>
     /// The solution's name in a folder: the only one, or the one named like the folder's repository when there are
     /// several; null when the folder has none. Several without a match is an error.
     /// </summary>
-    private static string? SolutionName(string folder, string preferred)
+    private static string? SolutionName(string folder, string? preferred)
     {
         var names = Directory.EnumerateFiles(folder)
             .Where(file => Path.GetExtension(file).Equals(".sln", StringComparison.OrdinalIgnoreCase) ||
@@ -111,10 +117,29 @@ internal static class MailboxLocator
             1 => names[0],
             _ => names.FirstOrDefault(name => name!.Equals(preferred, StringComparison.OrdinalIgnoreCase)) ??
                 throw InterComException.WrongCall(
-                    $"{folder} has several solution files ({string.Join(", ", names)}) and none is named " +
-                    $"'{preferred}': set mailboxName in {Settings.FileName}."),
+                    $"{folder} has several solution files ({string.Join(", ", names)}) and none is named like the " +
+                    $"repository{(preferred is null ? string.Empty : $" ('{preferred}')")}: set mailboxName in " +
+                    $"{Settings.FileName}."),
         };
     }
+
+    /// <summary>A configured path, which must be absolute: a relative one would name another mailbox from every
+    /// folder it is read in.</summary>
+    private static string Absolute(string path, string setting) =>
+        Path.IsPathFullyQualified(path)
+            ? Path.GetFullPath(path)
+            : throw InterComException.WrongCall(
+                $"{setting} '{path}' is not an absolute path: a relative one would name another mailbox from every " +
+                "folder. Give a full path (environment variables are expanded).");
+
+    /// <summary>The user's Documents folder; an account without one (a service, a container) must set the
+    /// root.</summary>
+    private static string DocumentsFolder(ToolContext context) =>
+        Path.IsPathFullyQualified(context.DocumentsFolder)
+            ? context.DocumentsFolder
+            : throw InterComException.WrongCall(
+                "This account has no Documents folder: set mailboxRoot in " + Settings.FileName +
+                " or FORGE_INTERCOM_MAILBOX_ROOT.");
 
     private static string CheckName(string name)
     {
@@ -141,8 +166,11 @@ internal static class MailboxLocator
 
     /// <summary>
     /// The git layout around a folder, read from the files, without running git: the worktree's root (the folder with
-    /// <c>.git</c>), and the main checkout (the parent of the common git folder). A worktree's <c>.git</c> is a file
-    /// that names its git folder, whose <c>commondir</c> names the common one.
+    /// <c>.git</c>), and the main checkout. A linked worktree's <c>.git</c> is a file that names its git folder, whose
+    /// <c>commondir</c> names the common one; the main checkout is the common <c>.git</c> folder's parent. A
+    /// <c>.git</c> file without a <c>commondir</c> (a submodule, a checkout with a separate git folder) is the only
+    /// checkout there is. A common folder not named <c>.git</c> (a bare repository, a separate git folder) names no
+    /// main checkout: measured with git on 2026-12-12, even <c>git worktree list</c> shows the git folder there.
     /// </summary>
     private sealed record GitLayout(string TopLevel, string? MainCheckout)
     {
@@ -174,11 +202,19 @@ internal static class MailboxLocator
             }
 
             var gitDir = Path.GetFullPath(line["gitdir:".Length..].Trim(), folder);
+            if (!Directory.Exists(gitDir))
+            {
+                return null;
+            }
+
             var commonFile = Path.Combine(gitDir, "commondir");
-            var common = File.Exists(commonFile)
-                ? Path.GetFullPath(File.ReadLines(commonFile).First().Trim(), gitDir)
-                : gitDir;
-            common = Path.TrimEndingDirectorySeparator(common);
+            if (!File.Exists(commonFile))
+            {
+                return folder;
+            }
+
+            var common = Path.TrimEndingDirectorySeparator(
+                Path.GetFullPath(File.ReadLines(commonFile).First().Trim(), gitDir));
             return Path.GetFileName(common) == ".git" ? Path.GetDirectoryName(common) : null;
         }
     }
