@@ -13,7 +13,8 @@ internal static class ReviewerCommands
 
     /// <summary>How long the inbox tries the publish lock in a round, and about how long it works under it: a moment,
     /// so that another publisher cannot hold up its look at new requests, and the inbox does not hold up another
-    /// publisher (plan, chapter 17.4).</summary>
+    /// publisher (plan, chapter 17.4). Under the lock it is a scheduling frame, not a hard cap: it counts from after
+    /// the look at the mailbox, and a file operation once started is not cut off (the reviewer, letter 91).</summary>
     private static readonly TimeSpan LockMoment = TimeSpan.FromMilliseconds(100);
 
     public static Task<int> RunAsync(Arguments arguments, Session session, CancellationToken cancellationToken) =>
@@ -486,7 +487,8 @@ internal static class ReviewerCommands
     /// The round's work under the publish lock, from one look at the mailbox under it. Every OVERDUE is decided first;
     /// then the due progress letters go in turn, from the request after the last one worked on, for about
     /// <see cref="LockMoment"/>: so a round does not hold up another publisher, and a request whose letter takes that
-    /// long and fails does not keep the others waiting (the reviewer, letter 88). At least one is tried every round.
+    /// long and fails does not keep the others waiting (the reviewer, letter 88). At least one is tried every round; a
+    /// new one starts only within the frame, which counts from after the look.
     /// </summary>
     private static async Task UnderLockAsync(Session session, ProgressNotes notes, FileLock heldLock,
         IReadOnlyList<Letter> requests, InboxMemory memory, CancellationToken cancellationToken)

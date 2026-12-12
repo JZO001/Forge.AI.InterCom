@@ -453,6 +453,55 @@ public sealed class RequesterCommandTests : IDisposable
             line.StartsWith("OPEN", StringComparison.Ordinal));
     }
 
+    private FileLock TakePublishLock()
+    {
+        Directory.CreateDirectory(Path.Combine(_box, ".intercom"));
+        return FileLock.TryAcquire(Path.Combine(_box, ".intercom", "publish.lock"))!;
+    }
+
+    [Fact]
+    public async Task Status_AnInTimeReplyRenamedUnderTheLock_ShouldNotCountForQuiet()
+    {
+        // The reviewer, letter 91: QUIET tells the requester to stop writing, so it is said only from a look under the
+        // publish lock. A reply stamped in time stays out of sight until its rename, which happens under the lock.
+        await SendAsync();
+        await SendAsync();
+        _clock.Now = At(3);
+        Task<(int ExitCode, IReadOnlyList<string> Lines)> status;
+        using (TakePublishLock())
+        {
+            status = _tool.RunAsync("status");
+            await Task.Delay(300);
+            status.IsCompleted.ShouldBeFalse("it waits for the lock before it says QUIET");
+            FromReviewer(3, LetterHeader.ForReply(Request(1), At(1)));
+        }
+
+        var (code, lines) = await status.WaitAsync(Patience);
+
+        code.ShouldBe(ExitCodes.Done);
+        lines.ShouldContain("OPEN 02_requester_to_reviewer.md no-receipt deadline=2026-12-12T10:02:00Z expired");
+        lines.ShouldNotContain(line => line.StartsWith("QUIET", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Status_WhileThePublishLockStaysTaken_ShouldLeaveQuietOut()
+    {
+        // The reviewer, letter 91: without a look under the lock, the line that stops the requester is left out; the
+        // OPEN lines stay, as the snapshot they are.
+        await SendAsync();
+        await SendAsync();
+        _clock.Now = At(3);
+        IReadOnlyList<string> lines;
+        using (TakePublishLock())
+        {
+            lines = (await _tool.RunAsync("status").WaitAsync(Patience)).Lines;
+        }
+
+        lines.Count(line => line.EndsWith(" expired", StringComparison.Ordinal)).ShouldBe(2);
+        lines.ShouldNotContain(line => line.StartsWith("QUIET", StringComparison.Ordinal));
+        (await _tool.RunAsync("status")).Lines[^1].ShouldStartWith("QUIET 2 ");
+    }
+
     [Fact]
     public async Task Status_AReceiptAtTheCalendarsEnd_ShouldNotBreakTheMailbox()
     {

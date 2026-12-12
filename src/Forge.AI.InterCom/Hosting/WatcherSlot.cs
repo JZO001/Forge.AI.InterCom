@@ -163,7 +163,7 @@ internal sealed class WatcherSlot : IDisposable
             // only by the slot's holder, so any of its temporary files is a leftover now; a stop request is written
             // without the lock, so only an old one's is.
             Temporaries.RemoveLeftovers(folder, stem => stem == InstanceFile + ".");
-            Temporaries.RemoveLeftovers(folder, stem => stem.StartsWith(StopPrefix, StringComparison.Ordinal), stuck);
+            Temporaries.RemoveLeftovers(folder, IsStopTemporaryStem, stuck);
 
             // Every request left now names an instance that no longer holds the slot: a replacer killed before it
             // withdrew its own, or one still waiting for a watcher that has gone. Neither can stop anybody. They go
@@ -204,6 +204,20 @@ internal sealed class WatcherSlot : IDisposable
     private static IEnumerable<string> StopRequests(string folder, string target) =>
         Directory.EnumerateFiles(folder, $"{StopPrefix}{target}.*")
             .Where(file => !file.EndsWith(".tmp", StringComparison.Ordinal));
+
+    /// <summary>Whether a temporary file's stem (<see cref="Temporaries"/>) is a stop request's:
+    /// <c>watch.stop.&lt;target id&gt;.&lt;request id&gt;.</c>, both ids of the tool's own shape (the reviewer, letter
+    /// 91).</summary>
+    private static bool IsStopTemporaryStem(string stem)
+    {
+        if (!stem.StartsWith(StopPrefix, StringComparison.Ordinal) || !stem.EndsWith('.'))
+        {
+            return false;
+        }
+
+        var ids = stem[StopPrefix.Length..^1].Split('.');
+        return ids.Length == 2 && ids.All(id => Guid.TryParseExact(id, "N", out _));
+    }
 
     private static string StopFile(string folder, string target, string request) =>
         Path.Combine(folder, $"{StopPrefix}{target}.{request}");

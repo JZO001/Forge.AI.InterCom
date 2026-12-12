@@ -7,6 +7,10 @@ namespace Forge.AI.InterCom.Cli;
 /// <summary>The requester's commands: send, wait, watch, status, read, next (plan, chapter 6).</summary>
 internal static class RequesterCommands
 {
+    /// <summary>How long <c>status</c> tries the publish lock before it says <c>QUIET</c>: a moment, as long as the
+    /// watcher slot's look (chapter 6); a one-shot command can wait that long for a publisher to finish.</summary>
+    private static readonly TimeSpan QuietMoment = TimeSpan.FromSeconds(1);
+
     public static Task<int> RunAsync(Arguments arguments, Session session, CancellationToken cancellationToken) =>
         arguments.Command switch
         {
@@ -369,14 +373,39 @@ internal static class RequesterCommands
                 (unreadable is null ? string.Empty : $" unreadable={unreadable.FileName}"));
         }
 
-        if (expired >= 2)
+        // The lines above are a snapshot of this look. QUIET tells the requester to stop writing, so it is said only
+        // from a look under the publish lock (the reviewer, letter 91): a reply stamped in time stays out of sight
+        // until its rename, which happens under the lock. A lock taken for the whole moment leaves it out.
+        if (expired >= 2 && await ConfirmedExpiredAsync(session, cancellationToken).ConfigureAwait(false) is
+                var confirmed and >= 2)
         {
-            var count = expired.ToString(CultureInfo.InvariantCulture);
+            var count = confirmed.ToString(CultureInfo.InvariantCulture);
             session.Line($"QUIET {count} open requests passed their deadlines: write no more until the reviewer " +
                 "answers or a person says it is back");
         }
 
         return ExitCodes.Done;
+    }
+
+    /// <summary>The requester's open requests past their deadlines, counted from a look under the publish lock,
+    /// leaving out one whose answer may be a letter that cannot be read now; 0 when the lock stays taken.</summary>
+    private static async Task<int> ConfirmedExpiredAsync(Session session, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<Letter> letters;
+        using (var held = await session.Mailbox.TryLockAsync(QuietMoment, cancellationToken).ConfigureAwait(false))
+        {
+            if (held is null)
+            {
+                return 0;
+            }
+
+            letters = session.Mailbox.ReadLetters();
+        }
+
+        var now = session.Context.Time.GetUtcNow();
+        return letters.Where(session.IsMyRequest).Count(request =>
+            RequestState.Evaluate(request, letters, session.Times).IsExpired(now) &&
+            UnreadableAfter(session, letters, request) is null);
     }
 
     /// <summary>A request's live stage as the output writes it (status, pending, inbox).</summary>
