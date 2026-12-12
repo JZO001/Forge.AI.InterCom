@@ -100,6 +100,31 @@ public sealed class ReviewerCommandTests : IDisposable
         (await run.WaitAsync(Patience)).ShouldBe(ExitCodes.Done);
     }
 
+    private FileLock TakePublishLock()
+    {
+        Directory.CreateDirectory(Path.Combine(_box, ".intercom"));
+        return FileLock.TryAcquire(Path.Combine(_box, ".intercom", "publish.lock"))!;
+    }
+
+    /// <summary>Acknowledged requests written straight into the mailbox at <c>T0</c>, each with its receipt and its
+    /// progress text, as <c>respond --receipt</c> would leave them: the requests have the odd numbers from 01, the
+    /// receipts the even ones.</summary>
+    private List<string> AcknowledgedRequests(int count)
+    {
+        var requests = new List<string>();
+        for (var index = 0; index < count; index++)
+        {
+            var number = (2 * index) + 1;
+            var request = MailboxFiles.Publish(_box, number, "requester", "reviewer", LetterHeader.ForRequest(T0));
+            FromReviewer(number + 1, LetterHeader.ForReceipt(new LetterName(number, "requester", "reviewer"), At(0.5)));
+            Directory.CreateDirectory(Path.GetDirectoryName(NotePath(request))!);
+            File.WriteAllText(NotePath(request), "base=0\nMég dolgozom rajta.");
+            requests.Add(request);
+        }
+
+        return requests;
+    }
+
     [Fact]
     public async Task Receipt_InTime_ShouldPublishItAndRegisterTheProgressText()
     {
@@ -781,5 +806,112 @@ public sealed class ReviewerCommandTests : IDisposable
 
         await NoLine(inbox.Output, "OVERDUE");
         await Stop(inbox.Run);
+    }
+
+    [Fact]
+    public async Task Inbox_AnInTimeReplyRenamedUnderTheLock_ShouldNeverBeCalledOverdue()
+    {
+        // The reviewer, letter 88: a reply stamped in time stays out of sight until its rename, under the publish lock.
+        // A look without the lock must not call its request overdue; the other expired request shows the inbox works.
+        var first = await SendAsync();
+        await ReceiptAsync(first);
+        var second = await SendAsync();
+        await ReceiptAsync(second);
+        _clock.Now = At(20.5);
+        (Task<int> Run, SynchronizedLines Output) inbox;
+        using (TakePublishLock())
+        {
+            inbox = StartInbox();
+            await inbox.Output.WaitForAsync($"REQUEST {second} ", Patience);
+            MailboxFiles.Publish(_box, 5, "requester", "reviewer", LetterHeader.ForRequest(At(20.5)));
+            await inbox.Output.WaitForAsync("REQUEST 05_requester_to_reviewer.md ", Patience);
+            inbox.Output.Lines.ShouldNotContain(line => line.StartsWith("OVERDUE", StringComparison.Ordinal));
+            FromReviewer(6, LetterHeader.ForReply(Request(1, T0).Name, At(19.5)));
+        }
+
+        (await inbox.Output.WaitForAsync("OVERDUE ", Patience)).ShouldBe(
+            $"OVERDUE {second} deadline=2026-12-12T10:20:00Z");
+        await NoLine(inbox.Output, $"OVERDUE {first} ");
+        await Stop(inbox.Run);
+    }
+
+    [Fact]
+    public async Task Inbox_ManyDueProgressLettersBehindATakenLock_ShouldNotHoldBackANewRequest()
+    {
+        // The reviewer, letter 88: the publish lock is tried once a round, not once a due request, so a round behind a
+        // taken lock stays short however many letters are due; each of them is still reported after stuckSeconds.
+        _tool.With("FORGE_INTERCOM_STUCK_SECONDS", "1");
+        var requests = AcknowledgedRequests(30);
+        _clock.Now = At(19);
+        (Task<int> Run, SynchronizedLines Output) inbox;
+        using (TakePublishLock())
+        {
+            inbox = StartInbox();
+            await inbox.Output.WaitForAsync($"REQUEST {requests[^1]} ", Patience);
+            MailboxFiles.Publish(_box, 61, "requester", "reviewer", LetterHeader.ForRequest(At(19)));
+            await inbox.Output.WaitForAsync("REQUEST 61_requester_to_reviewer.md ", Patience);
+
+            // Written right after a round's look: a lock tried once a request would keep it unseen for 30 x 100 ms.
+            MailboxFiles.Publish(_box, 62, "requester", "reviewer", LetterHeader.ForRequest(At(19)));
+            var latency = System.Diagnostics.Stopwatch.StartNew();
+            await inbox.Output.WaitForAsync("REQUEST 62_requester_to_reviewer.md ", Patience);
+            latency.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1.5));
+
+            await WaitForCount(inbox.Output, "PROGRESS-SKIPPED ", 30);
+            inbox.Output.Lines.Where(line => line.StartsWith("PROGRESS-SKIPPED ", StringComparison.Ordinal))
+                .ShouldAllBe(line => line.EndsWith(": blocked: another publisher holds the publish lock"));
+        }
+
+        await WaitForCount(inbox.Output, "PROGRESS ", 30);
+        await Stop(inbox.Run);
+    }
+
+    [Fact]
+    public async Task Inbox_SlowProgressLetters_ShouldNotHoldBackANewRequest()
+    {
+        // The reviewer, letter 88: under the lock a round does about a moment's work, and the rest waits for the next
+        // round, after its look at new requests. The requester's send gets the lock between two rounds.
+        _tool.With("FORGE_INTERCOM_POLL_MILLISECONDS", "100");
+        AcknowledgedRequests(20);
+        _clock.Now = At(19);
+        _tool.AfterBodyWritten = () => Thread.Sleep(150);
+        var (run, output) = StartInbox();
+        _tool.AfterBodyWritten = null;
+        await output.WaitForAsync("PROGRESS ", Patience);
+
+        var latency = System.Diagnostics.Stopwatch.StartNew();
+        var request = await SendAsync();
+        await output.WaitForAsync($"REQUEST {request} ", Patience);
+
+        // All 20 in one round would hold the lock and the look for the rest of them, up to 19 x 150 ms.
+        latency.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1.2));
+        await WaitForCount(output, "PROGRESS ", 20);
+        await Stop(run);
+    }
+
+    [Fact]
+    public async Task Inbox_AProgressLetterThatFailsSlowly_ShouldNotKeepTheNextOneWaiting()
+    {
+        // The reviewer, letter 88: the next round goes on from the next due request, so one that takes the round's
+        // moment and fails cannot keep the others waiting behind it.
+        var requests = AcknowledgedRequests(2);
+        _clock.Now = At(19);
+        var attempts = 0;
+        _tool.AfterBodyWritten = () =>
+        {
+            Thread.Sleep(150);
+            if (Interlocked.Increment(ref attempts) == 1)
+            {
+                throw new IOException("A scanner holds the file.");
+            }
+        };
+        var (run, output) = StartInbox();
+
+        (await output.WaitForAsync("PROGRESS ", Patience)).ShouldStartWith(
+            $"PROGRESS 05_reviewer_to_requester.md for {requests[1]} ");
+        await WaitForCount(output, "PROGRESS ", 2);
+        output.Lines.Last(line => line.StartsWith("PROGRESS ", StringComparison.Ordinal)).ShouldStartWith(
+            $"PROGRESS 06_reviewer_to_requester.md for {requests[0]} ");
+        await Stop(run);
     }
 }

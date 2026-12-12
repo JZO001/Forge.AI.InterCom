@@ -11,8 +11,9 @@ internal static class ReviewerCommands
         "respond <request> --receipt <text> --progress <text> | --progress <text> | --renew [--progress <text>] | " +
         "--reply <file | ->";
 
-    /// <summary>How long the inbox tries the publish lock in a round: a moment, so that another publisher cannot hold
-    /// up its look at new requests (plan, chapter 17.4).</summary>
+    /// <summary>How long the inbox tries the publish lock in a round, and about how long it works under it: a moment,
+    /// so that another publisher cannot hold up its look at new requests, and the inbox does not hold up another
+    /// publisher (plan, chapter 17.4).</summary>
     private static readonly TimeSpan LockMoment = TimeSpan.FromMilliseconds(100);
 
     public static Task<int> RunAsync(Arguments arguments, Session session, CancellationToken cancellationToken) =>
@@ -304,6 +305,10 @@ internal static class ReviewerCommands
         /// <summary>Since when (wall clock) a due point's publishing has been blocked.</summary>
         public Dictionary<string, DateTimeOffset> Blocked { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>The number of the request whose progress letter the inbox worked on last: the next round goes on
+        /// from the one after it.</summary>
+        public int LastWorked { get; set; }
+
         /// <summary>The other side's unreadable letters, as <c>watch</c> keeps them.</summary>
         public Dictionary<string, DateTimeOffset> Unreadable { get; } = new(StringComparer.Ordinal);
 
@@ -418,12 +423,16 @@ internal static class ReviewerCommands
     }
 
     /// <summary>
-    /// The second half of a round: for every open, acknowledged request, a progress letter when one is due (plan,
-    /// chapters 4 and 17.4), and the cleanup of an answered request's note.
+    /// The second half of a round (plan, chapters 4 and 17.4): the cleanup of an answered request's note, then what
+    /// needs the publish lock, under one short try of it: the OVERDUE decisions and the due progress letters. Without
+    /// the lock the round only picks the requests to look at: a reply published under the lock is out of sight until
+    /// its rename, so a request is called overdue only from a look under the lock (the reviewer, letter 88). A taken
+    /// lock leaves them all to the next round, after its look at new requests.
     /// </summary>
     private static async Task ProgressWorkAsync(Session session, ProgressNotes notes, IReadOnlyList<Letter> letters,
         DateTimeOffset now, InboxMemory memory, CancellationToken cancellationToken)
     {
+        var candidates = new List<(Letter Request, DateTimeOffset? Due)>();
         foreach (var request in letters.Where(session.IsRequestToMe))
         {
             var state = RequestState.Evaluate(request, letters, session.Times);
@@ -433,33 +442,104 @@ internal static class ReviewerCommands
                 {
                     notes.TryDelete(request.FileName);
                 }
+            }
+            else if (state.Receipt is null)
+            {
+                // Nothing is due before the receipt.
+            }
+            else if (state.IsExpired(now))
+            {
+                if (!memory.Overdue.Contains(request.FileName))
+                {
+                    candidates.Add((request, null));
+                }
+            }
+            else if (state.NextProgressDue is { } due && now >= due)
+            {
+                candidates.Add((request, due));
+            }
+        }
 
+        if (candidates.Count == 0)
+        {
+            return;
+        }
+
+        using var heldLock = await session.Mailbox.TryLockAsync(LockMoment, cancellationToken).ConfigureAwait(false);
+        if (heldLock is null)
+        {
+            foreach (var (request, due) in candidates.Where(candidate => candidate.Due is not null))
+            {
+                Blocked(session, request, due!.Value, "another publisher holds the publish lock", memory);
+            }
+
+            return;
+        }
+
+        await UnderLockAsync(session, notes, heldLock, candidates.Select(candidate => candidate.Request).ToList(),
+            memory, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The round's work under the publish lock, from one look at the mailbox under it. Every OVERDUE is decided first;
+    /// then the due progress letters go in turn, from the request after the last one worked on, for about
+    /// <see cref="LockMoment"/>: so a round does not hold up another publisher, and a request whose letter takes that
+    /// long and fails does not keep the others waiting (the reviewer, letter 88). At least one is tried every round.
+    /// </summary>
+    private static async Task UnderLockAsync(Session session, ProgressNotes notes, FileLock heldLock,
+        IReadOnlyList<Letter> requests, InboxMemory memory, CancellationToken cancellationToken)
+    {
+        var letters = session.Mailbox.ReadLetters().ToList();
+        var now = session.Context.Time.GetUtcNow();
+        var due = new List<Letter>();
+        foreach (var request in requests)
+        {
+            var state = RequestState.Evaluate(request, letters, session.Times);
+            if (!state.IsOpen || state.Receipt is null)
+            {
                 continue;
             }
 
-            if (state.Receipt is null)
+            // Not while an own letter after the request cannot be read: it may be the reply, and OVERDUE would say
+            // that there is none, a progress letter would follow it.
+            if (OwnLetterUnreadable(session, letters, request, now, memory))
             {
                 continue;
             }
 
             if (state.IsExpired(now))
             {
-                // Not while an own letter after the request cannot be read: it may be the reply, and OVERDUE says
-                // that there is none.
-                if (session.OwnUnreadableAfter(letters, request) is null)
-                {
-                    ReportOverdue(session, state, memory);
-                }
+                ReportOverdue(session, state, memory);
+            }
+            else if (state.NextProgressDue is { } dueNow && now >= dueNow)
+            {
+                due.Add(request);
+            }
+        }
 
-                continue;
+        var started = TimeProvider.System.GetTimestamp();
+        var tried = 0;
+        foreach (var request in InTurn(due, memory.LastWorked))
+        {
+            if (tried > 0 && TimeProvider.System.GetElapsedTime(started) >= LockMoment)
+            {
+                break;
             }
 
-            if (state.NextProgressDue is { } due && now >= due)
+            tried++;
+            memory.LastWorked = request.Name.Number;
+            if (await SendProgressAsync(session, notes, heldLock, request, letters, memory, cancellationToken)
+                    .ConfigureAwait(false) is { } letter)
             {
-                await SendProgressAsync(session, notes, request, due, memory, cancellationToken).ConfigureAwait(false);
+                letters.Add(letter);
             }
         }
     }
+
+    /// <summary>The due requests in turn: those after the last one worked on first, then the others.</summary>
+    private static IEnumerable<Letter> InTurn(List<Letter> due, int lastWorked) =>
+        due.Where(request => request.Name.Number > lastWorked)
+            .Concat(due.Where(request => request.Name.Number <= lastWorked));
 
     private static void ReportOverdue(Session session, RequestState state, InboxMemory memory)
     {
@@ -478,85 +558,76 @@ internal static class ReviewerCommands
     }
 
     /// <summary>
-    /// One bounded attempt at a due progress letter: the publish lock for a moment only, one publishing attempt, and
-    /// everything checked again under the lock. A blocked attempt is tried again next round, after the next look at
-    /// new requests; one blocked for <c>stuckSeconds</c> is reported once (plan, chapter 17.4).
+    /// One bounded attempt at a due progress letter, under the publish lock the round holds: one look at the note, one
+    /// publishing attempt, and the time checked again. A blocked attempt is tried again in a later round, after the
+    /// next look at new requests; one blocked for <c>stuckSeconds</c> is reported once (plan, chapter 17.4).
     /// </summary>
-    private static async Task SendProgressAsync(Session session, ProgressNotes notes, Letter request,
-        DateTimeOffset due, InboxMemory memory, CancellationToken cancellationToken)
+    /// <returns>The progress letter; null when none went out.</returns>
+    private static async Task<Letter?> SendProgressAsync(Session session, ProgressNotes notes, FileLock heldLock,
+        Letter request, IReadOnlyList<Letter> letters, InboxMemory memory, CancellationToken cancellationToken)
     {
-        var key = $"{request.FileName}|{due:O}";
-        string? blocked = null;
-        using (var heldLock = await session.Mailbox.TryLockAsync(LockMoment, cancellationToken).ConfigureAwait(false))
+        var state = RequestState.Evaluate(request, letters, session.Times);
+        var now = session.Context.Time.GetUtcNow();
+        if (state.NextProgressDue is not { } due || now < due)
         {
-            if (heldLock is null)
-            {
-                blocked = "another publisher holds the publish lock";
-            }
-            else
-            {
-                var letters = session.Mailbox.ReadLetters();
-                var state = RequestState.Evaluate(request, letters, session.Times);
-                var now = session.Context.Time.GetUtcNow();
-                if (!state.IsOpen || state.NextProgressDue is not { } dueNow || now < dueNow)
-                {
-                    return;
-                }
-
-                if (OwnLetterUnreadable(session, letters, request, now, memory))
-                {
-                    return;
-                }
-
-                if (state.IsExpired(now))
-                {
-                    ReportOverdue(session, state, memory);
-                    return;
-                }
-
-                // The guard on every attempt: a progress letter stamped after the deadline in force before it would
-                // extend nothing, so it must not appear (plan, chapter 17.4). A stamp at the deadline is in time.
-                var deadline = state.Deadline;
-                var number = state.Progress.Count + 1;
-                try
-                {
-                    // One look at the note: a foreign handle on it must not hold the publish lock and the round.
-                    var note = await notes.ReadAsync(request.FileName, TimeSpan.Zero, cancellationToken)
-                        .ConfigureAwait(false);
-                    if (note is null)
-                    {
-                        Skip(session, request, dueNow, "no progress text", memory);
-                        return;
-                    }
-
-                    if (note.Left(state.Progress.Count, session.Settings.ProgressLimit) <= 0)
-                    {
-                        Skip(session, request, dueNow, "limit reached", memory);
-                        return;
-                    }
-
-                    var letter = await session.Mailbox.PublishAsync(heldLock, session.Me.Id, session.Other.Id,
-                        sent => LetterHeader.ForProgress(request.Name, number, sent), note.Text,
-                        stamp => stamp.Sent <= deadline, TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
-                    memory.Blocked.Remove(key);
-                    if (letter is null)
-                    {
-                        ReportOverdue(session, state, memory);
-                        return;
-                    }
-
-                    var after = RequestState.Evaluate(request, [.. letters, letter], session.Times);
-                    session.Line($"PROGRESS {letter.FileName} for {request.FileName} until " +
-                        Output.Time(after.Deadline));
-                    return;
-                }
-                catch (InterComException exception) when (exception.ExitCode == ExitCodes.Unusable)
-                {
-                    blocked = exception.Message;
-                }
-            }
+            return null;
         }
 
+        if (state.IsExpired(now))
+        {
+            ReportOverdue(session, state, memory);
+            return null;
+        }
+
+        // The guard on every attempt: a progress letter stamped after the deadline in force before it would extend
+        // nothing, so it must not appear (plan, chapter 17.4). A stamp at the deadline is in time.
+        var deadline = state.Deadline;
+        var number = state.Progress.Count + 1;
+        try
+        {
+            // One look at the note: a foreign handle on it must not hold the publish lock and the round.
+            var note = await notes.ReadAsync(request.FileName, TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
+            if (note is null)
+            {
+                Skip(session, request, due, "no progress text", memory);
+                return null;
+            }
+
+            if (note.Left(state.Progress.Count, session.Settings.ProgressLimit) <= 0)
+            {
+                Skip(session, request, due, "limit reached", memory);
+                return null;
+            }
+
+            var letter = await session.Mailbox.PublishAsync(heldLock, session.Me.Id, session.Other.Id,
+                sent => LetterHeader.ForProgress(request.Name, number, sent), note.Text,
+                stamp => stamp.Sent <= deadline, TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
+            memory.Blocked.Remove(BlockedKey(request, due));
+            if (letter is null)
+            {
+                ReportOverdue(session, state, memory);
+                return null;
+            }
+
+            var after = RequestState.Evaluate(request, [.. letters, letter], session.Times);
+            session.Line($"PROGRESS {letter.FileName} for {request.FileName} until {Output.Time(after.Deadline)}");
+            return letter;
+        }
+        catch (InterComException exception) when (exception.ExitCode == ExitCodes.Unusable)
+        {
+            Blocked(session, request, due, exception.Message, memory);
+            return null;
+        }
+    }
+
+    private static string BlockedKey(Letter request, DateTimeOffset due) => $"{request.FileName}|{due:O}";
+
+    /// <summary>A due point whose letter could not go: remembered from the first time, by the wall clock, and reported
+    /// once when it has been blocked for <c>stuckSeconds</c>.</summary>
+    private static void Blocked(Session session, Letter request, DateTimeOffset due, string reason,
+        InboxMemory memory)
+    {
+        var key = BlockedKey(request, due);
         var wall = TimeProvider.System.GetUtcNow();
         if (!memory.Blocked.TryGetValue(key, out var since))
         {
@@ -564,7 +635,7 @@ internal static class ReviewerCommands
         }
         else if (wall - since >= session.Settings.Stuck)
         {
-            Skip(session, request, due, $"blocked: {blocked}", memory);
+            Skip(session, request, due, $"blocked: {reason}", memory);
         }
     }
 
