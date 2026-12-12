@@ -1,6 +1,6 @@
 # Forge.AI.InterCom – terv
 
-*Állapot: terv, 2026-12-12. Aurora átnézte (70. levél): mehet Zoltán elé, a négy kötelező pontosítása beépítve (15. fejezet). Kód még nincs; Zoltán jóváhagyása után kezdődik a kódolás.*
+*Állapot: terv, 2026-12-12. Aurora átnézte (70. levél), a négy kötelező pontosítása beépítve (15. fejezet). Zoltán jóváhagyta (2026-12-12); a kódolás az 1. szelettel indul, saját munkafában. Előtte nyitott: a licenc és a célkeretrendszer (14. fejezet).*
 
 ## 1. Mi ez, és miért kell
 
