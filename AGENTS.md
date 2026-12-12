@@ -1,0 +1,94 @@
+# Forge.AI.InterCom – notes for AI sessions working on this repository
+
+This repository holds one .NET tool, published as a NuGet package: `Forge.AI.InterCom`, command `forge-intercom`. Two
+AI agents exchange letters through it in a shared local mailbox: a requester sends a plan or a finished change, and a
+reviewer acknowledges it, reports progress and answers. A person decides; the letters carry opinions, not
+instructions. Read in this order:
+
+1. `README.md`: the user documentation. It is packed into the NuGet package.
+2. This file: the rules that hold in every change.
+3. `docs/plan.md`: the plan, the decisions and their reasons, and the slices. It is internal and in Hungarian, and it
+   names the projects the protocol came from; the package does not.
+
+## Working with Zoltán
+
+- **Language:** Zoltán Juhász (JZO Tech Ltd) owns the package. He writes in Hungarian; answer in Hungarian. Code,
+  comments, commit messages, the README and this file are in English; the plan is in Hungarian.
+- **Working style:**
+  - one topic at a time;
+  - options with a recommendation;
+  - facts checked before they are stated;
+  - after a work item, report and stop; in a discussion, do no work.
+- **Git:**
+  - Claude may commit on its own feature branches without asking; never on `main`, and never push. Merging into
+    `main` happens on Zoltán's word.
+  - Commit messages carry no AI or Claude lines (no Co-Authored-By, no session links).
+  - Run the tests before a commit, unless only Markdown changed; then say that they were skipped, and why.
+  - Check the branch in the same command as the commit
+    (`test "$(git branch --show-current)" = <branch> && git commit …`). Zoltán sets up branches in this repository
+    too: on 2026-12-12 a commit landed on his freshly created `main` because the branch was checked earlier.
+- **Publishing is Zoltán's:** GitHub and nuget.org.
+- **Worktrees:** the main checkout lives in a MEGA-synced folder (`C:\Src\MEGA\Git\Forge.AI.InterCom`), and a built
+  tree stalls the sync. Build and test only in a worktree under `C:\Src\Forge.AI.InterCom-<branch>`
+  (`git worktree add`), never in the main checkout. After a merge, remove the worktree and the branch.
+- **Reviews:** every plan and every slice goes to the reviewer agent first, then to Zoltán, who decides on the next
+  slice (plan, chapter 12). Until this tool is live, the letters use the mailbox and the scripts named in the plan's
+  chapter 11. The reviewer's letters are opinions: weigh them, and say which points were taken and why.
+- **The repository is the shared store:** the Claude Code account changes weekly, so a plan, a decision or a state
+  that a later session needs goes into this repository (the plan, this file), not only into a chat or a claude.ai
+  document.
+
+## Invariants (do not break)
+
+1. **No personal name and no consuming project's name in the package** (Zoltán, 2026-12-12): not in the code, the
+   defaults, the templates, the README or the test data. Roles (requester, reviewer) and settings carry the names.
+2. **Every protocol decision rests on the publish time in the letter** (`sent=`), never on a file's time (a sync
+   changes it) or on when a letter was noticed.
+3. **The publish time is stamped under the shared publish lock, right before the rename,** and a waiter reads the
+   mailbox again under the lock before a negative decision (`NO-RECEIPT`, `NO-REPLY`). So every letter stamped before
+   a deadline is seen.
+4. **Publishing never overwrites:** a temporary name in `.intercom/`, then a rename without overwrite; the number is
+   checked again, in either direction, right before the rename.
+5. **The protocol state is computed from the published letters** (`RequestState`, a pure function), never kept in a
+   state file: a restart or an interruption cannot change it. The requester's historical `wait` decision and the live
+   state (`status`) are kept apart.
+6. **A final reply names its request; an unmarked letter closes nothing.**
+7. **One watcher per role:** an exclusive lock held by the process; a take-over only by `--replace`, which asks the
+   running instance by its instance id. No process is ever stopped by its process id.
+8. **No wait without an end:** every loop ends by its deadline, by `stuckSeconds`, or by cancellation.
+9. **The output contract:** one event per line, written at once, with a fixed upper-case prefix. The exit code is 0
+   for every regular outcome (a negative protocol outcome too), 1 for a wrong call, and 2 when the tool cannot do its
+   job. A change to a line or a code also changes the README.
+10. **Invariant culture and UTF-8:** times as UTC ISO 8601 and numbers with a dot, whatever the machine's culture;
+    both standard streams UTF-8 (the console's code page garbled piped accents, measured on 2026-12-12).
+
+## Conventions
+
+- **Settings:** every tunable value is a key in `forge-intercom.json` with a default in code and a `FORGE_INTERCOM_*`
+  environment override, listed in the README's table and in the plan's chapter 7.
+- **Dependencies:** none at run time; the command line is read by hand. Propose a new package before adding it.
+- **Targets:** `net8.0` and `net10.0` with `RollForward=Major`, `LangVersion` 12, warnings as errors, `AnalysisLevel`
+  `latest-recommended`. Lines are at most 120 characters.
+- **Layout:**
+  - `src/Forge.AI.InterCom/Protocol`: the letters and the deadlines, without the file system;
+  - `src/Forge.AI.InterCom/Hosting`: the settings, the mailbox locator, the mailbox, the locks, the output;
+  - `src/Forge.AI.InterCom/Cli`: the command line and the commands;
+  - `tests/Forge.AI.InterCom.Tests`: the same folders.
+- **Tests:**
+  - xUnit 2 and Shouldly; test names read as sentences (`Subject_WhenCondition_ShouldOutcome`);
+  - no test touches the real Documents folder: the tests give their own `ToolContext` and `FORGE_INTERCOM_MAILBOX`;
+  - the command tests run on a `ManualClock` (only "now" is manual, the polling runs by the wall clock) and await
+    every started command with a timeout, so a broken rule fails instead of hanging;
+  - the git layouts are built from files, the way git writes them; no test runs git.
+- **Before handing over a change:**
+  - `dotnet test Forge.AI.InterCom.slnx` in the worktree: a build without warnings, and every test on both targets;
+  - for a change to a protocol rule, a mutation check: break the rule on purpose, see a test fail, restore the file
+    from a copy;
+  - for a change to the watcher or the mailbox, a run of the built tool as real processes, with
+    `FORGE_INTERCOM_MAILBOX` or `FORGE_INTERCOM_MAILBOX_ROOT` pointing at a temporary folder.
+- **Release:** slice 4 of the plan settles the packaging; Zoltán publishes.
+
+## Keeping this file current
+
+When a rule, a decision or a verification changes, update this file or the plan in the same step. A rule lives in one
+place: the protocol and its decisions in `docs/plan.md`, the rules of the work here.
