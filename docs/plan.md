@@ -537,7 +537,7 @@ Her answers to the three questions: the round's order and the one look at the no
 
 ## 18. Slice 3: `init`, the templates and the kits (plan, 2026-12-12)
 
-*Status: plan, reviewed (letters 95–97, 18.13) and decided. Zoltán handed the slice's decisions to Claude, to be taken after consulting the reviewer (2026-12-12, late evening: "a döntéseket a harmadik szeletben hozd meg te, miután egyeztettél Aurorával" ("take the decisions in the third slice yourself, after consulting Aurora")). The reviewer's points are built into the sections below; 18.13 lists them.*
+*Status: built (18.14), in the reviewer's code review; the plan reviewed (letters 95–97, 18.13) and decided. Zoltán handed the slice's decisions to Claude, to be taken after consulting the reviewer (2026-12-12, late evening: "a döntéseket a harmadik szeletben hozd meg te, miután egyeztettél Aurorával" ("take the decisions in the third slice yourself, after consulting Aurora")). The reviewer's points are built into the sections below; 18.13 lists them.*
 
 ### 18.1 Scope
 
@@ -707,3 +707,25 @@ Her verdict: the division can go. Two points before coding, both taken:
 Her answers, taken: `codex.md` is the right place, but the `AGENTS.md` line must ask for the action, and each CLI needs its own entry line (18.8); the reviewer's start is `pending` then `inbox`, without an automatic `--replace` (18.10); the times rendered from the settings and the defaults, never from the environment, with tests, and names that cannot break a template (18.5); the mailbox `README.md` rule, with the marker's meaning said in it (18.7); the kit's general part and the repository's own part as in 18.2, whose last row names the worktree's path, not the mailbox's.
 
 Decided by Claude on Zoltán's handover (18, status line), after this review.
+
+### 18.14 What was built, and the choices made while building it
+
+**The code:** `Cli/InitCommand.cs` (`init`, `init --update`), `Hosting/Templates.cs` (loading, rendering, the times written for a reader), `Hosting/GeneratedFiles.cs` (the files and the kits, the normalisation and the hash, a path's look on the disk, the link check, the atomic write), `Hosting/InitRecord.cs` (the record and its journal), the templates as embedded resources in `src/Forge.AI.InterCom/Templates/`, the mailbox's `README.md` in `Hosting/Mailbox.cs`, `MailboxLocator.WorktreeRoot`, and the name rule in `Hosting/Settings.cs`.
+
+**Choices the plan did not spell out:**
+- `init` takes no `--as`: it works for both sides, so a session's role means nothing to it; the option is a wrong call.
+- The root is `--root`, else the top of the git worktree the command starts in, else the start folder itself.
+- An unknown placeholder in a template is an error at rendering, and the drift tests render every template: a template cannot ship a `{{…}}` unrendered.
+- The times are written for a reader: "2 minutes", "1 minute", "90 seconds", "1.5 seconds".
+- The mailbox is resolved, and its start-up check run, after the decisions and before any write: an unusable mailbox (exit 2) writes nothing either.
+- The settings file is read again right before its write, as the generated files are: one that changed or appeared meanwhile is a wrong call ("run init again"). A file with trailing commas counts as one with comments: a rewrite would drop them too, and the error says both.
+- A recorded path that was absent at the decision (case 7) and has a file when its write comes keeps its recorded hash, so the next run calls the file changed by hand (`KEPT`), not foreign (`CONFLICT`). Found in Claude's own reading before the code review.
+- A killed `init`'s temporary files go at the next run, under the root lock, whatever their age: only the tool's names (`<stem><32 hex>.tmp`, 17.11), and only beside this run's paths, whose way from the root was checked for links. The mailbox's `README.md` is written through a temporary file with the stem `readme-`, which the publish lock's cleanup knows.
+- A write failure ends with `ERROR init stopped after <n> of <m> changes: … Run init --update to finish it.` (exit 2); the journal stays, so plain `init` finishes it too.
+- The root lock waits 30 s; a lock still held then is `BUSY` (exit 2).
+- A test reaches the moment between a decision and its change through the tool's context (`ToolContext.BeforeInitChange`); the command never sets it.
+
+**Verified** (2026-12-12 and 13, before the code review):
+- 318 tests on `net8.0` and `net10.0` (261 before the slice).
+- Mutation checks, all caught (21): conflicts ignored; an owned file not updated; no CRLF normalisation; no BOM normalisation; no check right before a change; links allowed; the journal ignored; plain `init` refusing an interrupted run; the environment rendered; any name allowed; a file with comments rewritten; an option against the file winning; a person's `README.md` replaced; a foreign record path accepted; a line offered for a kit set to `none`; no `LINE-PRESENT`; the requester's line always into `CLAUDE.md`; no root lock; a reappearing recorded file forgotten; the leftover cleanup in every known folder, and none at all. The BOM mutant first did not apply: the source held a raw U+FEFF character, now the escape `'\uFEFF'`.
+- The built tool (`net10.0`) on a scratch repository (`git init`, `core.autocrlf=true`, a `CLAUDE.md` with `@AGENTS.md`) and a scratch mailbox: `init --requester asker --reviewer checker --reviewer-name "Checker Bot"` wrote every file, both `ADD-LINE`s named `AGENTS.md`; after a commit, the generated files deleted and checked out again with CRLF, `init --update` said `UNCHANGED` for each; `status` ran with the generated settings. The Documents folder was not touched.

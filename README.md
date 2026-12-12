@@ -35,8 +35,8 @@ tool makes the exchange reliable:
 - the times and numbers are the same whatever the machine's culture, and the output is UTF-8.
 
 > **Status: in development (0.1.0).** Both sides work and are tested: the requester's `send`, `wait`, `watch`,
-> `status`, `read` and `next`, and the reviewer's `respond`, `inbox` and `pending`. `init` and the release on
-> nuget.org follow; see [Roadmap](#roadmap).
+> `status`, `read` and `next`, the reviewer's `respond`, `inbox` and `pending`, and `init`, which sets a repository
+> up. The release on nuget.org follows; see [Roadmap](#roadmap).
 
 ---
 
@@ -147,6 +147,10 @@ forge-intercom help
 
 Once the package is on nuget.org, drop `--add-source`. The examples below use the local tool's form,
 `dotnet forge-intercom`.
+
+Then set the repository up, from its root: `dotnet forge-intercom init` writes the settings, the guides for both
+sides and the CLI kits, and prints the line each CLI's instruction file needs (see
+[Setting a repository up](#setting-a-repository-up-init)).
 
 ## Requirements
 
@@ -361,6 +365,8 @@ The rules:
 - Every time is a finite number of at most 7 days.
 - A value out of range is a wrong call (`ERROR`, exit code 1), and so is a key the tool does not know: a misspelt key
   would otherwise leave its setting at the default without a word. Comments and trailing commas are allowed.
+- A name is one line a template can carry: a letter or a digit first, then letters, digits, spaces, dots, apostrophes
+  and hyphens, at most 64 characters.
 
 ## Commands
 
@@ -372,6 +378,46 @@ dotnet forge-intercom <command> [--root <folder>] [--as <id>]
 - `--as <id>`: the participant the command runs as. It must name the command's side; for `read` it chooses the side,
   the requester by default.
 - `help` (or `--help`): the usage.
+
+### Setting a repository up: `init`
+
+```text
+init [--requester <id>] [--requester-name <name>] [--reviewer <id>] [--reviewer-name <name>]
+     [--requester-kit claude-code|none] [--reviewer-kit codex|none]
+init --update
+```
+
+Run it at the repository's root (or give `--root`). It writes:
+
+| File | What it is |
+| --- | --- |
+| `forge-intercom.json` | The settings: the two ids and names, and the mailbox's name, written in explicitly so every worktree uses the same mailbox. Your file: `init` only adds a missing key, never changes one, and never rewrites a file with comments or trailing commas. |
+| `AI/Forge.AI.InterCom/protocol.md` | The protocol, for both sides. |
+| `AI/Forge.AI.InterCom/requester.md`, `reviewer.md` | What each side does. |
+| `.claude/commands/forge-intercom.watch.md` | The `claude-code` kit: the requester's watch under Claude Code's Monitor. |
+| `AI/Forge.AI.InterCom/codex.md` | The `codex` kit: the reviewer's active turn in Codex CLI. |
+| `AI/Forge.AI.InterCom/init.json` | The record of what `init` generated, with each file's hash. Commit it with the files. |
+| `<mailbox>/README.md` | What the mailbox folder is; outside the repository. |
+
+The guides are English and carry your names and times from `forge-intercom.json` (never from the environment, so a
+trial's short times are not committed). It changes no instruction file of yours; it prints the line to add, one per
+chosen kit: `ADD-LINE AGENTS.md: …` for Codex, `ADD-LINE CLAUDE.md: …` for Claude Code (or `AGENTS.md`, when
+`CLAUDE.md` imports it with `@AGENTS.md`), or `LINE-PRESENT <file>` when it is there.
+
+**`--update`** brings the generated files up to date, after a new version of the tool or a change of the settings:
+- a file unchanged since the record gets the new text (`UPDATED`), or stays (`UNCHANGED`);
+- a file changed by hand is kept and named every time (`KEPT … changed by hand`); delete it to take the new version;
+- a deleted file is written again; a kit set to `none` loses its file (`REMOVED`), unless it was changed by hand;
+- the hash ignores a BOM and CRLF line ends, so a checkout with `core.autocrlf` is not a change.
+
+**Safe by design:**
+- every file is decided before anything is written: a file in the way that `init` did not write (`CONFLICT`) stops
+  the run, and nothing at all is written;
+- an interrupted run is finished by the next one: the record is the run's journal;
+- `init` writes and deletes only its own paths, never through a junction or a symbolic link, and reads a file again
+  right before it changes it, so an editor's change is kept;
+- two `init` runs on one repository wait for each other; the mailbox's `README.md` is replaced only while its first
+  line is the tool's marker: remove that line to make it yours.
 
 ### The requester's commands
 
@@ -492,6 +538,7 @@ rest of the line is for people.
 | `respond` | `SENT <letter> sent=<time>[ (late)]` and, after a receipt, an `OPEN …` line; `ALREADY <receipt>`, `CLOSED <reply>`, `PROGRESS-TEXT <request>`, `RENEWED <request> progress-left=<n>`, `OVERDUE <request> deadline=<time>` |
 | `inbox` | `MAILBOX …`, `WATCHING <path> until <time or stopped> as <id>, instance <id>`, then `REQUEST <request> <stage>[ deadline=<time>] path=<path>`, `PROGRESS <letter> for <request> until <time>`, `PROGRESS-SKIPPED <request> due=<time>: <reason>`, `OVERDUE <request> deadline=<time>`, `NEW <letter> path=<path>`, `UNREADABLE <letter>: …`, and the slot's `RUNNING`, `BUSY`, `REPLACED`, `TIMEOUT` |
 | `pending` | `MAILBOX …`, `INBOX none` or `INBOX running pid=…`, `OPEN <request> …` (see [`pending`](#pending)), `PENDING <n>` |
+| `init` | `MAILBOX …`, `SETTINGS <path> written\|completed: <keys>\|unchanged`, per file `WROTE`, `UPDATED`, `UNCHANGED`, `KEPT <path>: <why>` or `REMOVED <path>`, the same for the mailbox's `README.md` with its full path, `ADD-LINE <file>: <line>` or `LINE-PRESENT <file>`, and `INIT done: …`; before any write, `CONFLICT <path>: …` and an `ERROR`; `BUSY` when another `init` holds the repository for 30 s |
 | any | `ERROR …` (a wrong call, or an unexpected fault), `MAILBOX-ERROR …` (the mailbox cannot be used), `STOPPED` (cancelled) |
 
 Examples of the closing and warning lines:
@@ -509,7 +556,7 @@ The output times are rounded to the second; the letters keep the full ticks.
 | --- | --- |
 | `0` | Every regular outcome, a negative protocol outcome (`NO-RECEIPT`, `NO-REPLY`) and `RUNNING` included. |
 | `1` | A wrong call: `ERROR` (an unknown command or option, a missing argument, an invalid setting). |
-| `2` | The tool cannot do its job: `MAILBOX-ERROR`, `BUSY`, an unexpected fault. |
+| `2` | The tool cannot do its job: `MAILBOX-ERROR`, `BUSY`, an unexpected fault, an `init` stopped by a file it could not write. |
 
 The line tells the outcome, not the code: an AI CLI may show a non-zero code as a failure of its own.
 
@@ -538,7 +585,7 @@ the reviewer has not answered two requests: then write no more until it answers 
 every few seconds; see [Running the reviewer](#running-the-reviewer).
 
 ```bash
-dotnet forge-intercom inbox --replace
+dotnet forge-intercom inbox
 ```
 
 ## One watcher per role
@@ -613,11 +660,13 @@ The reviewer is usually an AI CLI's turn (for example Codex CLI) with no backgro
    turn is active:
 
    ```bash
-   dotnet forge-intercom inbox --replace
+   dotnet forge-intercom inbox
    ```
 
-   `--replace` takes over from an inbox left running by an earlier turn. At the start, and now and then while the
-   output is quiet, run `pending`: it lists the open requests, their deadlines and the next progress letter.
+   At the start, and now and then while the output is quiet, run `pending`: it lists the open requests, their
+   deadlines and the next progress letter. `RUNNING …` means another inbox runs, and its output is not this turn's:
+   find it. `inbox --replace` takes it over; it is a decision of its own, for an old instance nobody reads, never a
+   first step, since it would stop an inbox another active turn reads.
 2. **A `REQUEST` line:** open the file its `path=` names, recognise the letter's language, and acknowledge it at once,
    in that language, well within the two-minute window:
 
@@ -649,9 +698,7 @@ The receipt and the reply are always the model's: the inbox only reports request
 
 ## Roadmap
 
-1. **`init`:** writes `forge-intercom.json` with the mailbox's name, the protocol description and the instructions
-   for both CLIs, including the reviewer's turn: acknowledge at once, read its watcher's output every few seconds.
-2. **The package on nuget.org.**
+1. **The package on nuget.org.**
 
 ## What it does not do
 
