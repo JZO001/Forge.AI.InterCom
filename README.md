@@ -414,7 +414,8 @@ chosen kit: `ADD-LINE AGENTS.md: …` for Codex, `ADD-LINE CLAUDE.md: …` for C
 - every file is decided before anything is written: a file in the way that `init` did not write (`CONFLICT`) stops
   the run, and nothing at all is written;
 - it refuses to write a `forge-intercom.json` that would hide the one the other commands already read there (a
-  parent folder's, or the main checkout's seen from a worktree of an older branch): run it where that file is;
+  parent folder's, or the main checkout's seen from a worktree of an older branch): run it where that file is; for a
+  separate repository below such a folder, write `{}` into its own `forge-intercom.json` first;
 - an interrupted run is finished by the next one: the record is the run's journal;
 - `init` writes and deletes only its own paths, never through a junction or a symbolic link, and reads a file again
   right before it changes it, so an editor's change is kept;
@@ -540,7 +541,7 @@ rest of the line is for people.
 | `respond` | `SENT <letter> sent=<time>[ (late)]` and, after a receipt, an `OPEN …` line; `ALREADY <receipt>`, `CLOSED <reply>`, `PROGRESS-TEXT <request>`, `RENEWED <request> progress-left=<n>`, `OVERDUE <request> deadline=<time>` |
 | `inbox` | `MAILBOX …`, `WATCHING <path> until <time or stopped> as <id>, instance <id>`, then `REQUEST <request> <stage>[ deadline=<time>] path=<path>`, `PROGRESS <letter> for <request> until <time>`, `PROGRESS-SKIPPED <request> due=<time>: <reason>`, `OVERDUE <request> deadline=<time>`, `NEW <letter> path=<path>`, `UNREADABLE <letter>: …`, and the slot's `RUNNING`, `BUSY`, `REPLACED`, `TIMEOUT` |
 | `pending` | `MAILBOX …`, `INBOX none` or `INBOX running pid=…`, `OPEN <request> …` (see [`pending`](#pending)), `PENDING <n>` |
-| `init` | `MAILBOX …`, `SETTINGS <path> written\|completed: <keys>\|unchanged`, per file `WROTE`, `UPDATED`, `UNCHANGED`, `KEPT <path>: <why>` or `REMOVED <path>`, the same for the mailbox's `README.md` with its full path, `ADD-LINE <file>: <line>` or `LINE-PRESENT <file>`, and `INIT done: …`; before any write, `CONFLICT <path>: …` and an `ERROR`; `BUSY` when another `init` holds the repository for 30 s |
+| `init` | `MAILBOX …`, `SETTINGS <path> written\|completed: <keys>\|unchanged`, per file `WROTE`, `UPDATED`, `UNCHANGED`, `KEPT <path>: <why>` or `REMOVED <path>`, the same for the mailbox's `README.md` with its full path, `ADD-LINE <file>: <line>` or `LINE-PRESENT <file>`, and `INIT done: …`; before any write, `CONFLICT <path>: …` and an `ERROR`; `BUSY` when another `init` holds the repository for 30 s; after some changes, `ERROR init stopped after <n> of <m> changes: … Run init --update to finish it.` (or `… after its changes, before its final record: …`) |
 | any | `ERROR …` (a wrong call, or an unexpected fault), `MAILBOX-ERROR …` (the mailbox cannot be used), `STOPPED` (cancelled) |
 
 Examples of the closing and warning lines:
@@ -558,7 +559,7 @@ The output times are rounded to the second; the letters keep the full ticks.
 | --- | --- |
 | `0` | Every regular outcome, a negative protocol outcome (`NO-RECEIPT`, `NO-REPLY`) and `RUNNING` included. |
 | `1` | A wrong call: `ERROR` (an unknown command or option, a missing argument, an invalid setting). |
-| `2` | The tool cannot do its job: `MAILBOX-ERROR`, `BUSY`, an unexpected fault, an `init` stopped by a file it could not write. |
+| `2` | The tool cannot do its job: `MAILBOX-ERROR`, `BUSY`, an unexpected fault, an `init` stopped after some of its changes (a file it could not write, a link that appeared meanwhile). |
 
 The line tells the outcome, not the code: an AI CLI may show a non-zero code as a failure of its own.
 
