@@ -1,6 +1,6 @@
 # Forge.AI.InterCom – terv
 
-*Állapot: terv, 2026-12-12. Aurora átnézte (70. levél), a négy kötelező pontosítása beépítve (15. fejezet). Zoltán jóváhagyta (2026-12-12); a kódolás az 1. szelettel indul, saját munkafában. Előtte nyitott: a licenc és a célkeretrendszer (14. fejezet).*
+*Állapot: terv, 2026-12-12. Aurora átnézte (70. levél), a négy kötelező pontosítása beépítve (15. fejezet). Zoltán jóváhagyta (2026-12-12), a licencet és a keretrendszert is eldöntötte (2. fejezet, 10–11. pont); a kódolás az 1. szelettel indul, saját munkafában.*
 
 ## 1. Mi ez, és miért kell
 
@@ -26,6 +26,8 @@ Ma ez két repóban él, két, egymástól függetlenül fejlődött megoldássa
 7. **A 20 perces válaszidő a nyugtától fut** a kérő oldalán; az átnéző a saját óráját a levéltől méri, így a hosszabbítási kérése mindig a kérő határideje előtt érkezik.
 8. **A nyugtát az átnéző maga küldi** (a modell, nem a figyelőfolyamata), amint felismerte a levél nyelvét, és a figyelője kimenetét legfeljebb 5 másodpercenként nézi. A gépi nyugta csak azt bizonyítaná, hogy a folyamat él, azt nem, hogy valaki olvas.
 9. **Az első változat a SemanticUI-n élesül**; a RoundTable design-levelezése utána áll át. A formátumot úgy kell tervezni, hogy az átállás egy telepítés és egy átállási lépés legyen.
+10. **A licenc:** Apache 2.0, a tulajdonos a JZO Tech Ltd, ahogy a `Forge.Next.LocalWebShell`-nél.
+11. **A keretrendszer:** két cél, `net8.0` és `net10.0`, így olyan gépen is fut, ahol csak .NET 8 van.
 
 A már érvényes protokollszabályok, amelyeket az eszköz megtart: a kérő csak akkor ír, ha választ vár, de akkor bármikor, bármilyen témában, engedélykérés nélkül; a kérő azon a nyelven ír, amelyen az ember őt megszólítja, és az átnéző ugyanezen a nyelven válaszol; a nyugtaablak 2 perc; a figyelő folyamatosan fut, és csak az ember kérésére áll le.
 
@@ -175,8 +177,9 @@ Az `init` a sablonokba a beállítás neveit írja, így a fogadó repó fájlja
 ## 9. A repó és a csomag
 
 - **Felépítés:** `Forge.AI.InterCom.slnx`; `src/Forge.AI.InterCom` (a parancssori eszköz, `PackAsTool`, `ToolCommandName` = `forge-intercom`, `PackageId` = `Forge.AI.InterCom`; a protokoll magja és a parancsok külön névtérben); `tests/Forge.AI.InterCom.Tests`; `Directory.Build.props` (figyelmeztetés mint hiba, elemzők); `README.md` (angol); a tudásbázis (`AGENTS.md`, `CLAUDE.md`, `AI/`) a SemanticUI mintájára.
-- **Keretrendszer:** egy cél (`net10.0`, LTS) és `RollForward=Major`, így újabb futtatókörnyezeten is fut. Egy eszköznek nincs szüksége több célra, mint egy könyvtárnak.
+- **Keretrendszer:** két cél, `net8.0` és `net10.0` (2. fejezet, 11. pont), mellette `RollForward=Major`, hogy csak újabb futtatókörnyezettel (pl. .NET 11) rendelkező gépen is fusson. A tesztek mindkét célon futnak. A `TimeProvider` a .NET 8-tól a keretrendszer része, a hamis órához nem kell más cél.
 - **Telepítés a fogadó repóban:** helyi eszközként (`dotnet new tool-manifest`, `dotnet tool install Forge.AI.InterCom`), így a verzió repónként rögzített; a `dotnet tool restore` minden munkafában visszaállítja. .NET-projekt nélküli repóban is működik, csak a .NET SDK kell.
+- **Licenc:** Apache 2.0, JZO Tech Ltd (2. fejezet, 10. pont): `LICENSE` a repó gyökerében, `PackageLicenseExpression` a csomagban.
 - **Közzététel:** Zoltán teszi közzé a nuget.org-on, ahogy a `Forge.Next.LocalWebShell`-t; fejlesztés közben helyi csomagforrásból.
 
 ## 10. A tesztek
@@ -221,10 +224,7 @@ Minden szelet után Aurora átnézi a kódot, és Zoltán dönt a folytatásról
 
 ## 14. Nyitott kérdések
 
-Zoltánnak, a terv átnézése után:
-
-1. A csomag licence és tulajdonosa (a `Forge.Next.LocalWebShell` Apache 2.0, a JZO Tech Ltd-é).
-2. A célkeretrendszer: `net10.0` és `RollForward=Major` (9. fejezet), vagy több cél.
+Zoltán mindkét kérdésére válaszolt 2026-12-12-én: a licenc Apache 2.0, a JZO Tech Ltd-é; a keretrendszer `net8.0` és `net10.0` (2. fejezet, 10–11. pont).
 
 Aurora három kérdésére a 70. levél válaszolt; a válaszok a 15. fejezetben és a megjelölt helyeken.
 
