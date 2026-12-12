@@ -7,6 +7,8 @@ namespace Forge.AI.InterCom.Protocol;
 /// <param name="ProgressLead">How much before its own deadline the reviewer sends the next progress letter.</param>
 internal sealed record ProtocolTimes(TimeSpan ReceiptWindow, TimeSpan ReplyTime, TimeSpan ProgressLead)
 {
+    /// <summary>The times the protocol's unit tests are written for (a 20-minute reply time); the tool's defaults
+    /// are the settings' (<see cref="Hosting.Settings"/>).</summary>
     public static ProtocolTimes Default { get; } =
         new(TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(20), TimeSpan.FromMinutes(1));
 }

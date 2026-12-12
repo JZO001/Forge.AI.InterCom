@@ -12,7 +12,7 @@ internal enum LetterKind
     /// <summary>The reviewer's acknowledgment that it has the request.</summary>
     Receipt,
 
-    /// <summary>The reviewer's progress letter: still working, 20 more minutes please.</summary>
+    /// <summary>The reviewer's progress letter: still working, one more reply time please.</summary>
     Progress,
 
     /// <summary>The reviewer's final answer; it closes the request.</summary>
@@ -138,7 +138,7 @@ internal sealed partial record LetterHeader
 
     [GeneratedRegex(
         @"^<!--\s*forge-intercom:\s*(?<kind>request|receipt|reply|progress:(?<progress>[0-9]{1,9}))" +
-        @"(?:\s+(?<request>[0-9]{2,9}_\S+?\.md))?\s+sent=(?<sent>\S+)\s*-->$",
+        @"(?:\s+(?<request>[0-9]{2,9}_\S+?\.md))?\s+sent=(?<sent>\S+)\s*-->\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex Pattern();
 }

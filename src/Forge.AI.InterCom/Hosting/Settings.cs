@@ -34,8 +34,8 @@ internal sealed partial record Settings
 
     public double ReceiptSeconds { get; init; } = 120;
 
-    /// <summary>The reply time from the receipt, and the step of every progress letter: 10 minutes, not 20, so a
-    /// reviewer that stopped (out of its usage limit) is noticed sooner (Zoltán, 2026-12-13).</summary>
+    /// <summary>The reply time from the receipt, and the step of every progress letter: 10 minutes, not 20 (decided
+    /// 2026-12-13), so a reviewer that stopped (out of its usage limit) is noticed sooner.</summary>
     public double ReplyMinutes { get; init; } = 10;
 
     public double ProgressLeadSeconds { get; init; } = 60;
@@ -54,8 +54,8 @@ internal sealed partial record Settings
     public const int MaxProgressLimit = 1000;
 
     /// <summary>How many progress letters the reviewer's inbox sends on its own for a request, after the receipt or
-    /// the last renewal (plan, chapter 17.8); 0 sends none. Six, twice the three of the 20-minute steps, so a long
-    /// review gets as long as before (Zoltán, 2026-12-13).</summary>
+    /// the last renewal (plan, chapter 17.8); 0 sends none. Six, twice the three of the 20-minute steps (decided
+    /// 2026-12-13): a long review gets 70 minutes without a renewal, against 80 before.</summary>
     public int ProgressLimit { get; init; } = 6;
 
     public ProtocolTimes Times => new(

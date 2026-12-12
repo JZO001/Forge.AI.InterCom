@@ -116,12 +116,17 @@ internal static class InitCommand
                 throw InterComException.WrongCall(
                     $"{root} has no {Settings.FileName}, but the tool's commands here read {elsewhere}: a new file " +
                     "here would hide it. Run init where that file is, or bring it into this checkout first (for a " +
-                    "worktree, merge the branch that has it).");
+                    "worktree, merge the branch that has it); for a separate repository below that folder, write {} " +
+                    $"into {settingsPath} first.");
             }
 
             var merge = MergeSettings(settingsPath);
             var settings = Settings.Load(merge.Text, settingsPath, _ => null);
-            Stuck = settings.Stuck;
+
+            // The run's own waits follow the machine's settings, as every command's do; only the rendering ignores
+            // the environment.
+            var located = Settings.Load(merge.Text, settingsPath, context.Environment);
+            Stuck = located.Stuck;
 
             // 2. The record, and what this run is.
             var recordPath = Path.Combine(root, GeneratedFiles.RecordPath.Replace('/', Path.DirectorySeparatorChar));
@@ -162,7 +167,6 @@ internal static class InitCommand
             }
 
             // 4. The mailbox: with the environment, as every command finds it.
-            var located = Settings.Load(merge.Text, settingsPath, context.Environment);
             var location = MailboxLocator.Resolve(context with { StartDirectory = root }, settingsPath, located);
             var mailbox = new Mailbox(location.Path, context.Time, located.Stuck);
             mailbox.EnsureUsable();
@@ -173,13 +177,23 @@ internal static class InitCommand
             await WriteSettingsAsync(settingsPath, merge, cancellationToken).ConfigureAwait(false);
             var files = await ApplyAsync(decisions, record, recordPath, requesterKit, reviewerKit, cancellationToken)
                 .ConfigureAwait(false);
-            await WriteRecordFileAsync(recordPath, new InitRecord
+            try
             {
-                Tool = ToolVersion,
-                RequesterKit = requesterKit,
-                ReviewerKit = reviewerKit,
-                Files = files,
-            }, cancellationToken).ConfigureAwait(false);
+                await WriteRecordFileAsync(recordPath, new InitRecord
+                {
+                    Tool = ToolVersion,
+                    RequesterKit = requesterKit,
+                    ReviewerKit = reviewerKit,
+                    Files = files,
+                }, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                                   or InterComException)
+            {
+                // The files are done, the journal still names the run: the next run finishes it.
+                throw InterComException.Unusable("ERROR", "init stopped after its changes, before its final " +
+                    $"record: {exception.Message} Run init --update to finish it.", exception);
+            }
 
             // 6. The mailbox's README, under the publish lock that every worktree shares.
             using (var heldLock = await mailbox.LockAsync(cancellationToken).ConfigureAwait(false))
@@ -408,7 +422,6 @@ internal static class InitCommand
                 await WriteRecordFileAsync(recordPath, journal, cancellationToken).ConfigureAwait(false);
             }
 
-            var done = 0;
             foreach (var decision in decisions)
             {
                 try
@@ -423,15 +436,12 @@ internal static class InitCommand
                                                        or InterComException)
                 {
                     // A file that stayed locked (MAILBOX-ERROR from the retries) or a link that appeared meanwhile
-                    // stops the run too: some files may be written already, so the line says so, with exit 2.
+                    // stops the run too: some files may be written already, so the line says so, with exit 2. Only
+                    // the changes made count, not those kept because the file changed while init ran.
+                    var done = _counts.Written + _counts.Updated + _counts.Removed;
                     var progress = string.Create(CultureInfo.InvariantCulture, $"{done} of {changes.Count}");
                     throw InterComException.Unusable("ERROR", $"init stopped after {progress} changes: " +
                         $"{exception.Message} Run init --update to finish it.", exception);
-                }
-
-                if (decision.Change is Change.Write or Change.Update or Change.Remove)
-                {
-                    done++;
                 }
             }
 

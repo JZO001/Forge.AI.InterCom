@@ -537,6 +537,11 @@ public sealed class InitCommandTests : IDisposable
         lines.Single().ShouldContain($"the tool's commands here read {elsewhere}");
         File.Exists(RepoPath("forge-intercom.json")).ShouldBeFalse();
         File.Exists(Readme).ShouldBeFalse();
+
+        // A separate repository below that folder: an empty settings file of its own is the way out.
+        File.WriteAllText(RepoPath("forge-intercom.json"), "{}");
+        await InitializedAsync();
+        Read("forge-intercom.json").ShouldContain("\"mailboxName\": \"Sample\"");
     }
 
     [Fact]
@@ -580,6 +585,53 @@ public sealed class InitCommandTests : IDisposable
         code.ShouldBe(ExitCodes.Unusable);
         lines[^1].ShouldStartWith("ERROR init stopped after 2 of 5 changes:");
         lines[^1].ShouldEndWith("Run init --update to finish it.");
+    }
+
+    [Fact]
+    public async Task AFileKeptWhileInitRan_ShouldNotCountAsAChangeMade()
+    {
+        _tool.BeforeInitChange = path =>
+        {
+            if (path == Codex)
+            {
+                File.WriteAllText(RepoPath(Codex), "A person's file.\n");
+            }
+            else if (path == Protocol)
+            {
+                throw new IOException("Simulated failure.");
+            }
+        };
+
+        var (code, lines) = await Init();
+
+        code.ShouldBe(ExitCodes.Unusable);
+        lines.ShouldContain($"KEPT {Codex}: changed while init ran; run init --update again");
+        lines[^1].ShouldStartWith("ERROR init stopped after 1 of 5 changes:");
+    }
+
+    [Fact]
+    public async Task AFinalRecordThatCannotBeWritten_ShouldSayInitStopped_AndTheNextRunFinishesIt()
+    {
+        _tool.With("FORGE_INTERCOM_STUCK_SECONDS", "1");
+        FileStream? held = null;
+        _tool.BeforeInitChange = path =>
+        {
+            if (path == Reviewer)
+            {
+                held = new FileStream(RepoPath(Record), FileMode.Open, FileAccess.Read, FileShare.None);
+            }
+        };
+
+        var (code, lines) = await Init();
+        held?.Dispose();
+
+        code.ShouldBe(ExitCodes.Unusable);
+        lines[^1].ShouldStartWith("ERROR init stopped after its changes, before its final record:");
+        lines[^1].ShouldEndWith("Run init --update to finish it.");
+        _tool.BeforeInitChange = null;
+        var (again, next) = await Init();
+        again.ShouldBe(ExitCodes.Done, string.Join('\n', next));
+        Read(Record).ShouldNotContain("\"next\"");
     }
 
     [Fact]

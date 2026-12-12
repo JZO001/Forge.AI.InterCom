@@ -900,7 +900,7 @@ public sealed class RequesterCommandTests : IDisposable
         }
 
         await output.WaitForAsync("NEW 01_reviewer_to_requester.md", Patience);
-        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        using (await OpenExclusiveAsync(path))
         {
             await StillRunning(run);
             _clock.Now = T0.AddSeconds(59);
@@ -914,6 +914,22 @@ public sealed class RequesterCommandTests : IDisposable
 
         await stop.CancelAsync();
         await Finish(run);
+    }
+
+    /// <summary>An exclusive handle on a letter the watcher may still be reading right after its NEW line.</summary>
+    private static async Task<FileStream> OpenExclusiveAsync(string path)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            }
+            catch (IOException) when (attempt < 250)
+            {
+                await Task.Delay(20);
+            }
+        }
     }
 
     private static async Task Until(Func<bool> condition)
