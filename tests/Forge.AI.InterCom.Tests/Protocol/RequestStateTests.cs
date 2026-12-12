@@ -24,10 +24,38 @@ public class RequestStateTests
         state.Deadline.ShouldBe(At(2));
         state.Decide(At(1.99)).ShouldBe(WaitDecision.Pending);
         state.Stage(At(1.99)).ShouldBe(RequestStage.AwaitingReceipt);
-        state.Decide(At(2)).ShouldBe(WaitDecision.NoReceipt);
-        state.Stage(At(2)).ShouldBe(RequestStage.NoReceipt);
-        state.IsExpired(At(2)).ShouldBeTrue();
+        state.Decide(At(2).AddTicks(1)).ShouldBe(WaitDecision.NoReceipt);
+        state.Stage(At(2).AddTicks(1)).ShouldBe(RequestStage.NoReceipt);
+        state.IsExpired(At(2).AddTicks(1)).ShouldBeTrue();
         state.NextProgressDue.ShouldBeNull();
+    }
+
+    [Fact]
+    public void AtTheWindowsEndItself_NothingShouldBeDecidedYet()
+    {
+        // A receipt stamped at the boundary is in time, so the waiter must not have decided at that very moment.
+        var request = Request(1, T0);
+
+        var state = Evaluate(request);
+
+        state.Decide(At(2)).ShouldBe(WaitDecision.Pending);
+        state.Stage(At(2)).ShouldBe(RequestStage.AwaitingReceipt);
+        state.IsExpired(At(2)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void AReplyStampedAtTheDeadlineItself_ShouldBeAReply()
+    {
+        var request = Request(1, T0);
+        var receipt = Receipt(2, request, At(0.5));
+
+        var before = Evaluate(request, receipt);
+        var after = Evaluate(request, receipt, Reply(3, request, At(20.5)));
+
+        before.Decide(At(20.5)).ShouldBe(WaitDecision.Pending);
+        before.IsExpired(At(20.5)).ShouldBeFalse();
+        after.Decide(At(20.5)).ShouldBe(WaitDecision.Reply);
+        after.Decide(At(30)).ShouldBe(WaitDecision.Reply);
     }
 
     [Fact]
@@ -40,8 +68,8 @@ public class RequestStateTests
         state.ReceiptInTime.ShouldBeTrue();
         state.Deadline.ShouldBe(At(20.5));
         state.Stage(At(10)).ShouldBe(RequestStage.Acknowledged);
-        state.Decide(At(20.49)).ShouldBe(WaitDecision.Pending);
-        state.Decide(At(20.5)).ShouldBe(WaitDecision.NoReply);
+        state.Decide(At(20.5)).ShouldBe(WaitDecision.Pending);
+        state.Decide(At(20.5).AddTicks(1)).ShouldBe(WaitDecision.NoReply);
         state.NextDecision.ShouldBe(At(20.5));
     }
 
@@ -83,8 +111,8 @@ public class RequestStateTests
         state.Decide(At(90)).ShouldBe(WaitDecision.NoReceipt);
         state.Stage(At(30)).ShouldBe(RequestStage.Acknowledged);
         state.Deadline.ShouldBe(At(45));
-        state.IsExpired(At(44.9)).ShouldBeFalse();
-        state.IsExpired(At(45)).ShouldBeTrue();
+        state.IsExpired(At(45)).ShouldBeFalse();
+        state.IsExpired(At(45).AddTicks(1)).ShouldBeTrue();
     }
 
     [Fact]

@@ -125,20 +125,23 @@ internal sealed class RequestState
 
         if (Receipt is null)
         {
-            return now < ReceiptWindowEnd ? RequestStage.AwaitingReceipt : RequestStage.NoReceipt;
+            return now <= ReceiptWindowEnd ? RequestStage.AwaitingReceipt : RequestStage.NoReceipt;
         }
 
         return Progress.Count == 0 ? RequestStage.Acknowledged : RequestStage.Extended;
     }
 
-    /// <summary>Whether the request is open and its live deadline has passed.</summary>
-    public bool IsExpired(DateTimeOffset now) => IsOpen && now >= Deadline;
+    /// <summary>Whether the request is open and its live deadline has passed: the deadline itself is still in
+    /// time.</summary>
+    public bool IsExpired(DateTimeOffset now) => IsOpen && now > Deadline;
 
     /// <summary>
     /// The requester's historical <c>wait</c> decision. It rests on the letters' publish times only, so a
     /// <c>wait</c> started again later gives the same answer, and a late receipt does not turn a
     /// <see cref="WaitDecision.NoReceipt"/> into anything else. <paramref name="now"/> only says whether the boundary
-    /// has passed; the caller re-reads the mailbox under the publish lock before it trusts a negative decision.
+    /// has passed; the caller re-reads the mailbox under the publish lock before it trusts a negative decision. A
+    /// letter stamped at the boundary itself is in time, so a negative decision waits until the boundary has passed:
+    /// whatever a writer stamps after the waiter has looked is then later than the boundary.
     /// </summary>
     public WaitDecision Decide(DateTimeOffset now)
     {
@@ -149,7 +152,7 @@ internal sealed class RequestState
                 return WaitDecision.Reply;
             }
 
-            return now >= ReceiptWindowEnd || Reply is not null ? WaitDecision.NoReceipt : WaitDecision.Pending;
+            return now > ReceiptWindowEnd || Reply is not null ? WaitDecision.NoReceipt : WaitDecision.Pending;
         }
 
         if (Reply is not null)
@@ -157,7 +160,7 @@ internal sealed class RequestState
             return Reply.Header!.Sent <= Deadline ? WaitDecision.Reply : WaitDecision.NoReply;
         }
 
-        return now >= Deadline ? WaitDecision.NoReply : WaitDecision.Pending;
+        return now > Deadline ? WaitDecision.NoReply : WaitDecision.Pending;
     }
 
     /// <summary>The moment the <c>wait</c> decides next: the receipt window's end, or the deadline in force.</summary>

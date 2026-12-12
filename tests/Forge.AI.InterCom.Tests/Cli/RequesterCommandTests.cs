@@ -100,9 +100,9 @@ public sealed class RequesterCommandTests : IDisposable
         var (run, output) = _tool.Start("send - --wait", CancellationToken.None);
         await output.WaitForAsync("WAITING 01_requester_to_reviewer.md", Patience);
 
-        _clock.Now = At(1.9);
-        await StillRunning(run);
         _clock.Now = At(2);
+        await StillRunning(run);
+        _clock.Now = At(2).AddTicks(1);
 
         (await Finish(run)).ShouldBe(ExitCodes.Done);
         output.Lines[^1].ShouldBe("NO-RECEIPT 01_requester_to_reviewer.md: neither a receipt nor an answer by " +
@@ -133,9 +133,9 @@ public sealed class RequesterCommandTests : IDisposable
         var (run, output) = _tool.Start($"wait {request}", CancellationToken.None);
         await output.WaitForAsync("RECEIPT", Patience);
 
-        _clock.Now = At(20.4);
-        await StillRunning(run);
         _clock.Now = At(20.5);
+        await StillRunning(run);
+        _clock.Now = At(20.5).AddTicks(1);
 
         (await Finish(run)).ShouldBe(ExitCodes.Done);
         output.Lines.ShouldBe(
@@ -184,6 +184,31 @@ public sealed class RequesterCommandTests : IDisposable
         }
 
         (await Finish(run)).ShouldBe(ExitCodes.Done);
+        output.Lines[^1].ShouldBe("REPLY 03_reviewer_to_requester.md");
+    }
+
+    [Fact]
+    public async Task Wait_AtTheReceiptWindowsEnd_ShouldReadAgainUnderThePublishLock()
+    {
+        var request = await SendAsync();
+        var (run, output) = _tool.Start($"wait {request}", CancellationToken.None);
+        await output.WaitForAsync("WAITING", Patience);
+
+        // The receipt is stamped inside the window but lands only after the window, while the publisher holds the lock.
+        var lockPath = Path.Combine(_box, ".intercom", "publish.lock");
+        using (FileLock.TryAcquire(lockPath).ShouldNotBeNull())
+        {
+            _clock.Now = At(3);
+            await StillRunning(run);
+            FromReviewer(2, LetterHeader.ForReceipt(Request(1), At(1.9)));
+        }
+
+        await output.WaitForAsync("RECEIPT 02_reviewer_to_requester.md sent=2026-12-12T10:01:54Z", Patience);
+        await StillRunning(run);
+        FromReviewer(3, LetterHeader.ForReply(Request(1), At(3)));
+
+        (await Finish(run)).ShouldBe(ExitCodes.Done);
+        output.Lines.ShouldNotContain(line => line.StartsWith("NO-RECEIPT", StringComparison.Ordinal));
         output.Lines[^1].ShouldBe("REPLY 03_reviewer_to_requester.md");
     }
 
