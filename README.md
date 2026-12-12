@@ -237,7 +237,8 @@ READ 03_reviewer_to_requester.md
    publish time. `wait` has ended by then, so `watch` reports it as `LATE-RECEIPT`, and `status` shows the request as
    `acknowledged late-receipt` with its new deadline.
 8. **Quiet.** When two requests have passed their deadlines without an answer, `status` says `QUIET`: write no more
-   until the reviewer answers or a person says it is back.
+   until the reviewer answers or a person says it is back. It says so only from a look under the publish lock, so a
+   reply being renamed in at that moment is counted.
 
 ## The publish time, explained
 
@@ -403,8 +404,10 @@ marks every round, so a `read` from another process also quiets a letter it has 
 #### `status`
 
 The watcher (`WATCH none` or `WATCH running …`), the unread letters (`UNREAD`), the open requests with their stage
-and deadline (`OPEN`), and `QUIET` when two of them have passed their deadlines without an answer. It decides nothing
-and waits for nothing.
+and deadline (`OPEN`), and `QUIET` when two of them have passed their deadlines without an answer. It decides nothing.
+The `OPEN` lines, `expired` included, are a snapshot: run it again for a fresh one. `QUIET` stops the requester, so
+`status` first tries the publish lock for a moment (1 s), reads the mailbox again under it, and says `QUIET` only if
+two requests are still expired; if the lock stays taken, it leaves `QUIET` out.
 
 #### `read <letter>...`
 
@@ -458,11 +461,13 @@ The reviewer's watcher. It runs until it is stopped or replaced; `--minutes N` g
 
 A due point missed while no inbox ran is caught up at the start, if the live deadline is still open. A round reports
 first; then it tries the publish lock once, for a moment, and under it decides every `OVERDUE` and sends the due
-progress letters, in turn, for about as long. A taken lock leaves them all to the next round.
+progress letters, in turn, for about as long (a scheduling frame: a file operation once started is not cut off). A
+taken lock leaves them all to the next round.
 
 #### `pending`
 
-The open requests once: `INBOX none` or `INBOX running …`, an `OPEN` line per request, and `PENDING <n>`.
+The open requests once: `INBOX none` or `INBOX running …`, an `OPEN` line per request, and `PENDING <n>`. The lines
+are a snapshot, `expired` included: the inbox's `OVERDUE` is the decided one.
 
 ```text
 OPEN <request> <stage>[ late-receipt] deadline=<time>[ expired][ next-progress=<time>][ progress-left=<n>][ no-progress-text][ unreadable=<letter>]
