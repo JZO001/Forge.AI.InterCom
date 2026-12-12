@@ -137,6 +137,9 @@ internal sealed class ToolRunner
     /// <summary>Called when a letter's body is on disk, before its stamp (plan, chapter 17.6).</summary>
     public Action? AfterBodyWritten { get; set; }
 
+    /// <summary>Called right before init changes a file, with its relative path (plan, chapter 18.6).</summary>
+    public Action<string>? BeforeInitChange { get; set; }
+
     public ToolRunner With(string name, string? value)
     {
         _environment[name] = value;
@@ -153,7 +156,11 @@ internal sealed class ToolRunner
     {
         var output = new SynchronizedLines();
         var context = new ToolContext(StartDirectory, name => _environment.GetValueOrDefault(name),
-            DocumentsFolder, Time, new StringReader(Input), output) { AfterBodyWritten = AfterBodyWritten };
+            DocumentsFolder, Time, new StringReader(Input), output)
+        {
+            AfterBodyWritten = AfterBodyWritten,
+            BeforeInitChange = BeforeInitChange,
+        };
         var code = await CommandLine.RunAsync(arguments, context, cancellationToken);
         return (code, output.Lines);
     }
@@ -168,7 +175,11 @@ internal sealed class ToolRunner
     {
         var output = new SynchronizedLines();
         var context = new ToolContext(StartDirectory, name => _environment.GetValueOrDefault(name),
-            DocumentsFolder, Time, new StringReader(Input), output) { AfterBodyWritten = AfterBodyWritten };
+            DocumentsFolder, Time, new StringReader(Input), output)
+        {
+            AfterBodyWritten = AfterBodyWritten,
+            BeforeInitChange = BeforeInitChange,
+        };
         var run = Task.Run(() => CommandLine.RunAsync(arguments, context, cancellationToken), cancellationToken);
         return (run, output);
     }

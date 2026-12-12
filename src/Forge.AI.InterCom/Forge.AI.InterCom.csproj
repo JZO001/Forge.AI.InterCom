@@ -31,4 +31,9 @@
 		<InternalsVisibleTo Include="Forge.AI.InterCom.Tests" />
 	</ItemGroup>
 
+  <ItemGroup>
+    <!-- The templates init renders (plan, chapter 18.4), named by their file name. -->
+    <EmbeddedResource Include="Templates/*.md" LogicalName="Forge.AI.InterCom.Templates.%(Filename)%(Extension)" />
+  </ItemGroup>
+
 </Project>

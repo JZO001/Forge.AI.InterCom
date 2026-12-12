@@ -108,6 +108,8 @@ one matches, read it.
   - `src/Forge.AI.InterCom/Protocol`: the letters and the deadlines, without the file system;
   - `src/Forge.AI.InterCom/Hosting`: the settings, the mailbox locator, the mailbox, the locks, the output;
   - `src/Forge.AI.InterCom/Cli`: the command line and the commands;
+  - `src/Forge.AI.InterCom/Templates`: what `init` renders, embedded in the tool; English, and no name in them, only
+    placeholders (invariant 1); `TemplatesTests` guards their placeholders, commands and output prefixes;
   - `tests/Forge.AI.InterCom.Tests`: the same folders.
 - **Tests:**
   - xUnit 2 and Shouldly; test names read as sentences (`Subject_WhenCondition_ShouldOutcome`);

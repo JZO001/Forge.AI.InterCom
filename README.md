@@ -35,8 +35,8 @@ tool makes the exchange reliable:
 - the times and numbers are the same whatever the machine's culture, and the output is UTF-8.
 
 > **Status: in development (0.1.0).** Both sides work and are tested: the requester's `send`, `wait`, `watch`,
-> `status`, `read` and `next`, and the reviewer's `respond`, `inbox` and `pending`. `init` and the release on
-> nuget.org follow; see [Roadmap](#roadmap).
+> `status`, `read` and `next`, the reviewer's `respond`, `inbox` and `pending`, and `init`, which sets a repository
+> up. The release on nuget.org follows; see [Roadmap](#roadmap).
 
 ---
 
@@ -97,9 +97,9 @@ This tool is one C# implementation of the protocol for both sides, with these ho
 | Late noticing | A decision compares publish times with deadlines, not the moment a watcher saw the letter. A reply published at 10:19 for a 10:20 deadline is in time even if it is read at 10:25. |
 | Number collisions | A shared lock (`.intercom/publish.lock`, an exclusive file handle) serialises publishing; the number is checked again right before the rename, and a name taken meanwhile means the next number. |
 | Half-written letters | A letter is written under a temporary name in `.intercom/` and renamed into place without overwriting, so it appears whole. |
-| An absent reviewer | The reviewer must acknowledge a request within 2 minutes (`receiptSeconds`); without that, `wait` ends with `NO-RECEIPT` at once instead of waiting 20 minutes. |
-| A reviewer that needs longer | Every progress letter moves the reply deadline 20 minutes (`replyMinutes`) further. The reviewer's `inbox` sends them on its own, from the text the model registered with its receipt, a minute before the deadline, and never after it. |
-| A reviewer process left running | The `inbox` sends at most `progressLimit` (3) progress letters per request on its own; the model renews the budget with `respond --renew`. It never writes a receipt or a reply: those are the model's. |
+| An absent reviewer | The reviewer must acknowledge a request within 2 minutes (`receiptSeconds`); without that, `wait` ends with `NO-RECEIPT` at once instead of waiting out the reply time. |
+| A reviewer that needs longer | Every progress letter moves the reply deadline 10 minutes (`replyMinutes`) further. The reviewer's `inbox` sends them on its own, from the text the model registered with its receipt, a minute before the deadline, and never after it. |
+| A reviewer process left running | The `inbox` sends at most `progressLimit` (6) progress letters per request on its own; the model renews the budget with `respond --renew`. It never writes a receipt or a reply: those are the model's. |
 | A new request behind a slow one | The `inbox` reports new requests first in every round, then tries the publish lock once, for a moment, and works under it for about as long; what is blocked or does not fit goes in a later round, in turn. So a new request's two minutes are not spent waiting. |
 | A clock correction | Every wait is measured on the monotonic clock, so a jump of the system's clock neither ends one early nor stretches it. UTC wall times are the protocol's own times (the stamps, the deadlines) and the end of a `--minutes` run, which its `WATCHING` line names. |
 | A synced mailbox | Only the tool's own temporary files, by their exact names (`<stem><32 hex digits>.tmp`), in the folders it writes them to, are ever removed as leftovers; a sync client's or an editor's are left alone. |
@@ -148,6 +148,10 @@ forge-intercom help
 Once the package is on nuget.org, drop `--add-source`. The examples below use the local tool's form,
 `dotnet forge-intercom`.
 
+Then set the repository up, from its root: `dotnet forge-intercom init` writes the settings, the guides for both
+sides and the CLI kits, and prints the line each CLI's instruction file needs (see
+[Setting a repository up](#setting-a-repository-up-init)).
+
 ## Requirements
 
 | | |
@@ -180,11 +184,11 @@ REQUEST 01_requester_to_reviewer.md awaiting-receipt deadline=2026-12-12T21:31:5
 
 > dotnet forge-intercom respond 01_requester_to_reviewer.md --receipt "Received; reviewing it now." --progress "Still reviewing; the answer follows."
 SENT 02_reviewer_to_requester.md sent=2026-12-12T21:30:00Z
-OPEN 01_requester_to_reviewer.md acknowledged deadline=2026-12-12T21:50:00Z next-progress=2026-12-12T21:48:56Z progress-left=3
+OPEN 01_requester_to_reviewer.md acknowledged deadline=2026-12-12T21:40:00Z next-progress=2026-12-12T21:38:56Z progress-left=6
 ```
 
 If the review takes longer, the `inbox` sends a progress letter with that text a minute before the reviewer's
-deadline, and the requester's deadline moves 20 minutes further. The answer is a Markdown file:
+deadline, and the requester's deadline moves 10 minutes further. The answer is a Markdown file:
 
 ```text
 > dotnet forge-intercom respond 01_requester_to_reviewer.md --reply answer.md
@@ -221,10 +225,10 @@ READ 03_reviewer_to_requester.md
    `respond <request> --receipt <text> --progress <text>`. The receipt is sent by the reviewing model itself, once it
    has read the request, not by a script: a machine receipt would only prove that a process is alive. A receipt that
    comes at the boundary itself is in time. The progress text is kept for the progress letters.
-3. **The reply time.** The reply is due `replyMinutes` (20) after the receipt's publish time.
+3. **The reply time.** The reply is due `replyMinutes` (10) after the receipt's publish time.
 4. **Progress.** While the reply is not ready, the reviewer's `inbox` sends a `progress:N` letter with the registered
-   text `progressLeadSeconds` (60) before the reviewer's own deadline; each one moves the requester's deadline 20
-   minutes further. It sends at most `progressLimit` (3) per request on its own; `respond <request> --renew` gives it
+   text `progressLeadSeconds` (60) before the reviewer's own deadline; each one moves the requester's deadline 10
+   minutes further. It sends at most `progressLimit` (6) per request on its own; `respond <request> --renew` gives it
    a new budget. Progress letters count numbered 1, 2, 3 … without a gap, each published by the deadline in force
    before it: a copied number, a gap, a late one and everything after them extend nothing.
 5. **The reply.** `respond <request> --reply <file>` publishes the `reply` letter that names the request and closes it.
@@ -245,7 +249,7 @@ READ 03_reviewer_to_requester.md
 The publish time (`sent=`) is the one value every decision rests on, and it is easy to confuse with the times a file
 system offers.
 
-**What it is:** a UTC timestamp with 100-nanosecond ticks (`2026-12-12T10:19:00.0000000Z`) in the letter's first line,
+**What it is:** a UTC timestamp with 100-nanosecond ticks (`2026-12-12T10:09:00.0000000Z`) in the letter's first line,
 written by the tool that publishes the letter.
 
 **When it is taken:** under the shared publish lock, right before the rename that makes the letter visible. If a
@@ -275,8 +279,8 @@ The first line says what the letter is and when it was published:
 ```text
 <!-- forge-intercom: request sent=2026-12-12T10:00:00.0000000Z -->
 <!-- forge-intercom: receipt 01_requester_to_reviewer.md sent=2026-12-12T10:00:24.4076526Z -->
-<!-- forge-intercom: progress:1 01_requester_to_reviewer.md sent=2026-12-12T10:19:00.0000000Z -->
-<!-- forge-intercom: reply 01_requester_to_reviewer.md sent=2026-12-12T10:22:05.0000000Z -->
+<!-- forge-intercom: progress:1 01_requester_to_reviewer.md sent=2026-12-12T10:09:00.0000000Z -->
+<!-- forge-intercom: reply 01_requester_to_reviewer.md sent=2026-12-12T10:12:05.0000000Z -->
 ```
 
 The rest is the letter, in Markdown; its first heading is shown as its title in `watch` and `status`. The header is
@@ -348,9 +352,9 @@ optional, and a `FORGE_INTERCOM_*` environment variable overrides each one:
 | `mailboxName` | derived (see [Finding the mailbox](#finding-the-mailbox)) | `FORGE_INTERCOM_MAILBOX_NAME` | The mailbox's folder name. |
 | — | — | `FORGE_INTERCOM_MAILBOX` | The mailbox's full path, instead of root and name. |
 | `receiptSeconds` | 120 | `FORGE_INTERCOM_RECEIPT_SECONDS` | The receipt window, from the request's publish time. |
-| `replyMinutes` | 20 | `FORGE_INTERCOM_REPLY_MINUTES` | The reply time, from the receipt; every progress letter adds as much again. |
+| `replyMinutes` | 10 | `FORGE_INTERCOM_REPLY_MINUTES` | The reply time, from the receipt; every progress letter adds as much again. Short, so a reviewer that stopped (for example out of its usage limit) is noticed soon; long work is carried by progress letters. |
 | `progressLeadSeconds` | 60 | `FORGE_INTERCOM_PROGRESS_LEAD_SECONDS` | How long before its deadline the reviewer's `inbox` sends the next progress letter. Shorter than the reply time. |
-| `progressLimit` | 3 | `FORGE_INTERCOM_PROGRESS_LIMIT` | How many progress letters the `inbox` sends on its own per request, after the receipt or the last `respond --renew`. A whole number from 0 to 1000; 0 sends none. |
+| `progressLimit` | 6 | `FORGE_INTERCOM_PROGRESS_LIMIT` | How many progress letters the `inbox` sends on its own per request, after the receipt or the last `respond --renew`. A whole number from 0 to 1000; 0 sends none. |
 | `pollMilliseconds` | 1000 | `FORGE_INTERCOM_POLL_MILLISECONDS` | How often `wait`, `watch` and `inbox` look at the mailbox. A whole number. |
 | `settleSeconds` | 3 | `FORGE_INTERCOM_SETTLE_SECONDS` | How long an unmarked letter must stay unchanged before `watch` or `inbox` reports it. 0 is allowed. |
 | `replaceSeconds` | 10 | `FORGE_INTERCOM_REPLACE_SECONDS` | How long `--replace` waits for the running watcher to go. At least two polls. |
@@ -361,6 +365,8 @@ The rules:
 - Every time is a finite number of at most 7 days.
 - A value out of range is a wrong call (`ERROR`, exit code 1), and so is a key the tool does not know: a misspelt key
   would otherwise leave its setting at the default without a word. Comments and trailing commas are allowed.
+- A name is one line a template can carry: a letter or a digit first, then letters, digits, spaces, dots, apostrophes
+  and hyphens, at most 64 characters.
 
 ## Commands
 
@@ -372,6 +378,49 @@ dotnet forge-intercom <command> [--root <folder>] [--as <id>]
 - `--as <id>`: the participant the command runs as. It must name the command's side; for `read` it chooses the side,
   the requester by default.
 - `help` (or `--help`): the usage.
+
+### Setting a repository up: `init`
+
+```text
+init [--requester <id>] [--requester-name <name>] [--reviewer <id>] [--reviewer-name <name>]
+     [--requester-kit claude-code|none] [--reviewer-kit codex|none]
+init --update
+```
+
+Run it at the repository's root (or give `--root`). It writes:
+
+| File | What it is |
+| --- | --- |
+| `forge-intercom.json` | The settings: the two ids and names, and the mailbox's name, written in explicitly so every worktree uses the same mailbox. Your file: `init` only adds a missing key, never changes one, and never rewrites a file with comments or trailing commas. |
+| `AI/Forge.AI.InterCom/protocol.md` | The protocol, for both sides. |
+| `AI/Forge.AI.InterCom/requester.md`, `reviewer.md` | What each side does. |
+| `.claude/commands/forge-intercom.watch.md` | The `claude-code` kit: the requester's watch under Claude Code's Monitor. |
+| `AI/Forge.AI.InterCom/codex.md` | The `codex` kit: the reviewer's active turn in Codex CLI. |
+| `AI/Forge.AI.InterCom/init.json` | The record of what `init` generated, with each file's hash. Commit it with the files. |
+| `<mailbox>/README.md` | What the mailbox folder is; outside the repository. |
+
+The guides are English and carry your names and times from `forge-intercom.json` (never from the environment, so a
+trial's short times are not committed). It changes no instruction file of yours; it prints the line to add, one per
+chosen kit: `ADD-LINE AGENTS.md: …` for Codex, `ADD-LINE CLAUDE.md: …` for Claude Code (or `AGENTS.md`, when
+`CLAUDE.md` imports it with `@AGENTS.md`), or `LINE-PRESENT <file>` when it is there (however the file wraps it).
+
+**`--update`** brings the generated files up to date, after a new version of the tool or a change of the settings:
+- a file unchanged since the record gets the new text (`UPDATED`), or stays (`UNCHANGED`);
+- a file changed by hand is kept and named every time (`KEPT … changed by hand`); delete it to take the new version;
+- a deleted file is written again; a kit set to `none` loses its file (`REMOVED`), unless it was changed by hand;
+- the hash ignores a BOM and CRLF line ends, so a checkout with `core.autocrlf` is not a change.
+
+**Safe by design:**
+- every file is decided before anything is written: a file in the way that `init` did not write (`CONFLICT`) stops
+  the run, and nothing at all is written;
+- it refuses to write a `forge-intercom.json` that would hide the one the other commands already read there (a
+  parent folder's, or the main checkout's seen from a worktree of an older branch): run it where that file is; for a
+  separate repository below such a folder, write `{}` into its own `forge-intercom.json` first;
+- an interrupted run is finished by the next one: the record is the run's journal;
+- `init` writes and deletes only its own paths, never through a junction or a symbolic link, and reads a file again
+  right before it changes it, so an editor's change is kept;
+- two `init` runs on one repository wait for each other; the mailbox's `README.md` is replaced only while its first
+  line is the tool's marker: remove that line to make it yours.
 
 ### The requester's commands
 
@@ -492,6 +541,7 @@ rest of the line is for people.
 | `respond` | `SENT <letter> sent=<time>[ (late)]` and, after a receipt, an `OPEN …` line; `ALREADY <receipt>`, `CLOSED <reply>`, `PROGRESS-TEXT <request>`, `RENEWED <request> progress-left=<n>`, `OVERDUE <request> deadline=<time>` |
 | `inbox` | `MAILBOX …`, `WATCHING <path> until <time or stopped> as <id>, instance <id>`, then `REQUEST <request> <stage>[ deadline=<time>] path=<path>`, `PROGRESS <letter> for <request> until <time>`, `PROGRESS-SKIPPED <request> due=<time>: <reason>`, `OVERDUE <request> deadline=<time>`, `NEW <letter> path=<path>`, `UNREADABLE <letter>: …`, and the slot's `RUNNING`, `BUSY`, `REPLACED`, `TIMEOUT` |
 | `pending` | `MAILBOX …`, `INBOX none` or `INBOX running pid=…`, `OPEN <request> …` (see [`pending`](#pending)), `PENDING <n>` |
+| `init` | `MAILBOX …`, `SETTINGS <path> written\|completed: <keys>\|unchanged`, per file `WROTE`, `UPDATED`, `UNCHANGED`, `KEPT <path>: <why>` or `REMOVED <path>`, the same for the mailbox's `README.md` with its full path, `ADD-LINE <file>: <line>` or `LINE-PRESENT <file>`, and `INIT done: …`; before any write, `CONFLICT <path>: …` and an `ERROR`; `BUSY` when another `init` holds the repository for 30 s; after some changes, `ERROR init stopped after <n> of <m> changes: … Run init --update to finish it.` (or `… after its changes, before its final record: …`) |
 | any | `ERROR …` (a wrong call, or an unexpected fault), `MAILBOX-ERROR …` (the mailbox cannot be used), `STOPPED` (cancelled) |
 
 Examples of the closing and warning lines:
@@ -509,7 +559,7 @@ The output times are rounded to the second; the letters keep the full ticks.
 | --- | --- |
 | `0` | Every regular outcome, a negative protocol outcome (`NO-RECEIPT`, `NO-REPLY`) and `RUNNING` included. |
 | `1` | A wrong call: `ERROR` (an unknown command or option, a missing argument, an invalid setting). |
-| `2` | The tool cannot do its job: `MAILBOX-ERROR`, `BUSY`, an unexpected fault. |
+| `2` | The tool cannot do its job: `MAILBOX-ERROR`, `BUSY`, an unexpected fault, an `init` stopped after some of its changes (a file it could not write, a link that appeared meanwhile). |
 
 The line tells the outcome, not the code: an AI CLI may show a non-zero code as a failure of its own.
 
@@ -538,7 +588,7 @@ the reviewer has not answered two requests: then write no more until it answers 
 every few seconds; see [Running the reviewer](#running-the-reviewer).
 
 ```bash
-dotnet forge-intercom inbox --replace
+dotnet forge-intercom inbox
 ```
 
 ## One watcher per role
@@ -613,11 +663,13 @@ The reviewer is usually an AI CLI's turn (for example Codex CLI) with no backgro
    turn is active:
 
    ```bash
-   dotnet forge-intercom inbox --replace
+   dotnet forge-intercom inbox
    ```
 
-   `--replace` takes over from an inbox left running by an earlier turn. At the start, and now and then while the
-   output is quiet, run `pending`: it lists the open requests, their deadlines and the next progress letter.
+   At the start, and now and then while the output is quiet, run `pending`: it lists the open requests, their
+   deadlines and the next progress letter. `RUNNING …` means another inbox runs, and its output is not this turn's:
+   find it. `inbox --replace` takes it over; it is a decision of its own, for an old instance nobody reads, never a
+   first step, since it would stop an inbox another active turn reads.
 2. **A `REQUEST` line:** open the file its `path=` names, recognise the letter's language, and acknowledge it at once,
    in that language, well within the two-minute window:
 
@@ -625,8 +677,9 @@ The reviewer is usually an AI CLI's turn (for example Codex CLI) with no backgro
    dotnet forge-intercom respond 01_requester_to_reviewer.md --receipt "Received; reviewing it now." --progress "Still reviewing; the answer follows."
    ```
 
-   A `REQUEST` line with `acknowledged` (after a restart) means the receipt is already out: go on with the review.
-3. **While reviewing**, the inbox keeps the request alive: up to `progressLimit` (3) progress letters, one a minute
+   A `REQUEST` line with `acknowledged` or `extended …` (after a restart) means the receipt is already out: go on with
+   the review.
+3. **While reviewing**, the inbox keeps the request alive: up to `progressLimit` (6) progress letters, one a minute
    before each deadline. For longer work, renew the budget, optionally with a new text:
 
    ```bash
@@ -649,9 +702,7 @@ The receipt and the reply are always the model's: the inbox only reports request
 
 ## Roadmap
 
-1. **`init`:** writes `forge-intercom.json` with the mailbox's name, the protocol description and the instructions
-   for both CLIs, including the reviewer's turn: acknowledge at once, read its watcher's output every few seconds.
-2. **The package on nuget.org.**
+1. **The package on nuget.org.**
 
 ## What it does not do
 
