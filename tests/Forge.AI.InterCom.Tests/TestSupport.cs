@@ -49,22 +49,40 @@ internal sealed class TempFolder : IDisposable
 }
 
 /// <summary>
-/// A clock that stands still unless a test moves it, read safely from the tool's thread. Only "now" is manual: delays
-/// still run by the wall clock, so the tool polls as usual, and every protocol decision follows the test's clock.
+/// A clock that stands still unless a test moves it, read safely from the tool's thread. "Now" and the monotonic
+/// timestamp are manual: delays still run by the system's timers, so the tool polls as usual, and every protocol
+/// decision and every measured wait follows the test's clock.
 /// </summary>
 internal sealed class ManualClock : TimeProvider
 {
     private long _ticks;
+    private long _elapsed;
 
-    public ManualClock(DateTimeOffset now) => Now = now;
+    public ManualClock(DateTimeOffset now) => _ticks = now.UtcTicks;
 
+    /// <summary>The wall clock. Moving it forward is time passing, so the monotonic clock moves with it; moving it back
+    /// is not, so that clock stays.</summary>
     public DateTimeOffset Now
     {
         get => new(Interlocked.Read(ref _ticks), TimeSpan.Zero);
-        set => Interlocked.Exchange(ref _ticks, value.UtcTicks);
+        set
+        {
+            var before = Interlocked.Exchange(ref _ticks, value.UtcTicks);
+            if (value.UtcTicks > before)
+            {
+                Interlocked.Add(ref _elapsed, value.UtcTicks - before);
+            }
+        }
     }
 
+    /// <summary>A correction of the operating system's clock: the wall clock jumps, and no time passes.</summary>
+    public void Correct(TimeSpan jump) => Interlocked.Add(ref _ticks, jump.Ticks);
+
     public override DateTimeOffset GetUtcNow() => Now;
+
+    public override long GetTimestamp() => Interlocked.Read(ref _elapsed);
+
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 }
 
 /// <summary>Builds letters in memory for the pure protocol tests.</summary>

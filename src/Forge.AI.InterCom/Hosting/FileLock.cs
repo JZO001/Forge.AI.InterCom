@@ -35,11 +35,13 @@ internal sealed class FileLock : IDisposable
         }
     }
 
-    /// <summary>Takes the lock, trying again every few milliseconds until the timeout.</summary>
+    /// <summary>Takes the lock, trying again every few milliseconds until the timeout, measured on the monotonic clock
+    /// (a correction of the system's clock neither shortens nor lengthens it).</summary>
     public static async Task<FileLock?> AcquireAsync(
         string path, TimeSpan timeout, TimeProvider time, CancellationToken cancellationToken)
     {
-        var until = time.GetUtcNow() + timeout;
+        ArgumentNullException.ThrowIfNull(time);
+        var started = time.GetTimestamp();
         while (true)
         {
             var held = TryAcquire(path);
@@ -48,7 +50,7 @@ internal sealed class FileLock : IDisposable
                 return held;
             }
 
-            if (time.GetUtcNow() >= until)
+            if (time.GetElapsedTime(started) >= timeout)
             {
                 return null;
             }

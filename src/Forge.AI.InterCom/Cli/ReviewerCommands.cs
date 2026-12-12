@@ -84,7 +84,7 @@ internal static class ReviewerCommands
 
         var notes = new ProgressNotes(session.Mailbox, session.Me.Id, session.Settings.Stuck);
         var time = session.Context.Time;
-        (string Name, DateTimeOffset Since)? held = null;
+        (string Name, long Since)? held = null;
         while (true)
         {
             using (var heldLock = await session.Mailbox.LockAsync(cancellationToken).ConfigureAwait(false))
@@ -99,14 +99,15 @@ internal static class ReviewerCommands
                 }
 
                 // An own letter after the request that cannot be read may be this request's receipt or reply: decide
-                // nothing while it is there, and let go of the lock while waiting for it (plan, chapter 17.3).
-                var now = time.GetUtcNow();
+                // nothing while it is there, and let go of the lock while waiting for it (plan, chapter 17.3). The hold
+                // is measured on the monotonic clock: a correction of the system's clock neither ends nor stretches it
+                // (the reviewer, letter 88).
                 if (held?.Name != unreadable.FileName)
                 {
-                    held = (unreadable.FileName, now);
+                    held = (unreadable.FileName, time.GetTimestamp());
                 }
 
-                if (now - held.Value.Since >= session.Settings.Stuck)
+                if (time.GetElapsedTime(held.Value.Since) >= session.Settings.Stuck)
                 {
                     throw InterComException.Unusable("MAILBOX-ERROR",
                         $"{unreadable.Path} could not be read for {Output.Seconds(session.Settings.StuckSeconds)} " +
@@ -302,20 +303,21 @@ internal static class ReviewerCommands
 
         public HashSet<string> Skipped { get; } = new(StringComparer.Ordinal);
 
-        /// <summary>Since when (wall clock) a due point's publishing has been blocked.</summary>
-        public Dictionary<string, DateTimeOffset> Blocked { get; } = new(StringComparer.Ordinal);
+        /// <summary>Since when (the system's monotonic timestamp) a due point's publishing has been blocked.</summary>
+        public Dictionary<string, long> Blocked { get; } = new(StringComparer.Ordinal);
 
         /// <summary>The number of the request whose progress letter the inbox worked on last: the next round goes on
         /// from the one after it.</summary>
         public int LastWorked { get; set; }
 
         /// <summary>The other side's unreadable letters, as <c>watch</c> keeps them.</summary>
-        public Dictionary<string, DateTimeOffset> Unreadable { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, long> Unreadable { get; } = new(StringComparer.Ordinal);
 
-        /// <summary>Own letters after a request that cannot be read: since when, MaxValue once reported.</summary>
-        public Dictionary<string, DateTimeOffset> OwnUnreadable { get; } = new(StringComparer.Ordinal);
+        /// <summary>Own letters after a request that cannot be read: since when (the session's monotonic timestamp),
+        /// MaxValue once reported.</summary>
+        public Dictionary<string, long> OwnUnreadable { get; } = new(StringComparer.Ordinal);
 
-        public Dictionary<string, (long Size, DateTime Written, DateTimeOffset Since)> Settling { get; } =
+        public Dictionary<string, (long Size, DateTime Written, long Since)> Settling { get; } =
             new(StringComparer.Ordinal);
     }
 
@@ -392,7 +394,7 @@ internal static class ReviewerCommands
     private static async Task ReportNewAsync(Session session, IReadOnlyList<Letter> letters, DateTimeOffset now,
         InboxMemory memory, CancellationToken cancellationToken)
     {
-        RequesterCommands.ReportUnreadable(session, letters, now, after: 0, memory.Unreadable);
+        RequesterCommands.ReportUnreadable(session, letters, after: 0, memory.Unreadable);
         foreach (var request in letters.Where(session.IsRequestToMe))
         {
             var state = RequestState.Evaluate(request, letters, session.Times);
@@ -414,7 +416,7 @@ internal static class ReviewerCommands
                      letter.Name.To == session.Me.Id && !read.Contains(letter.FileName) &&
                      !memory.Unmarked.Contains(letter.FileName)))
         {
-            if (RequesterCommands.Settled(letter, now, session.Settings.Settle, memory.Settling))
+            if (RequesterCommands.Settled(letter, session.Context.Time, session.Settings.Settle, memory.Settling))
             {
                 memory.Unmarked.Add(letter.FileName);
                 session.Line($"NEW {letter.FileName} path={letter.Path}");
@@ -502,7 +504,7 @@ internal static class ReviewerCommands
 
             // Not while an own letter after the request cannot be read: it may be the reply, and OVERDUE would say
             // that there is none, a progress letter would follow it.
-            if (OwnLetterUnreadable(session, letters, request, now, memory))
+            if (OwnLetterUnreadable(session, letters, request, memory))
             {
                 continue;
             }
@@ -622,27 +624,26 @@ internal static class ReviewerCommands
 
     private static string BlockedKey(Letter request, DateTimeOffset due) => $"{request.FileName}|{due:O}";
 
-    /// <summary>A due point whose letter could not go: remembered from the first time, by the wall clock, and reported
-    /// once when it has been blocked for <c>stuckSeconds</c>.</summary>
+    /// <summary>A due point whose letter could not go: remembered from the first time, on the system's monotonic clock,
+    /// and reported once when it has been blocked for <c>stuckSeconds</c>.</summary>
     private static void Blocked(Session session, Letter request, DateTimeOffset due, string reason,
         InboxMemory memory)
     {
         var key = BlockedKey(request, due);
-        var wall = TimeProvider.System.GetUtcNow();
         if (!memory.Blocked.TryGetValue(key, out var since))
         {
-            memory.Blocked[key] = wall;
+            memory.Blocked[key] = TimeProvider.System.GetTimestamp();
         }
-        else if (wall - since >= session.Settings.Stuck)
+        else if (TimeProvider.System.GetElapsedTime(since) >= session.Settings.Stuck)
         {
             Skip(session, request, due, $"blocked: {reason}", memory);
         }
     }
 
     /// <summary>Whether an own letter after the request cannot be read now; reported once after
-    /// <c>stuckSeconds</c>, and forgotten once it can be read.</summary>
+    /// <c>stuckSeconds</c> on the session's monotonic clock, and forgotten once it can be read.</summary>
     private static bool OwnLetterUnreadable(Session session, IReadOnlyList<Letter> letters, Letter request,
-        DateTimeOffset now, InboxMemory memory)
+        InboxMemory memory)
     {
         var stillUnreadable = letters.Where(letter => letter.Unreadable).Select(letter => letter.FileName)
             .ToHashSet(StringComparer.Ordinal);
@@ -658,13 +659,14 @@ internal static class ReviewerCommands
             return false;
         }
 
+        var time = session.Context.Time;
         if (!memory.OwnUnreadable.TryGetValue(unreadable.FileName, out var since))
         {
-            memory.OwnUnreadable[unreadable.FileName] = now;
+            memory.OwnUnreadable[unreadable.FileName] = time.GetTimestamp();
         }
-        else if (since != DateTimeOffset.MaxValue && now - since >= session.Settings.Stuck)
+        else if (since != long.MaxValue && time.GetElapsedTime(since) >= session.Settings.Stuck)
         {
-            memory.OwnUnreadable[unreadable.FileName] = DateTimeOffset.MaxValue;
+            memory.OwnUnreadable[unreadable.FileName] = long.MaxValue;
             session.Line($"UNREADABLE {unreadable.FileName}: it could not be read for " +
                 $"{Output.Seconds(session.Settings.StuckSeconds)} s, so no progress letter goes out for " +
                 request.FileName);

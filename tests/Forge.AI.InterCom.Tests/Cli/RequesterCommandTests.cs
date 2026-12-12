@@ -265,6 +265,30 @@ public sealed class RequesterCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Wait_AnUnreadableLetter_ShouldHoldByTheTimePassed_NotByAClockCorrection()
+    {
+        // The reviewer, letter 88: how long the hold has lasted is measured on the monotonic clock, so a correction of
+        // the operating system's clock neither ends it early nor makes it last longer.
+        var request = await SendAsync();
+        FromReviewer(2, LetterHeader.ForReceipt(Request(1), At(0.5)));
+        var (run, output) = _tool.Start($"wait {request}", CancellationToken.None);
+        await output.WaitForAsync("RECEIPT", Patience);
+
+        using (new FileStream(Path.Combine(_box, "03_reviewer_to_requester.md"), FileMode.CreateNew,
+                   FileAccess.ReadWrite, FileShare.None))
+        {
+            _clock.Now = At(21);
+            await StillRunning(run);
+            _clock.Correct(TimeSpan.FromHours(1));
+            await StillRunning(run);
+        }
+
+        // Readable now: an unmarked letter, which answers nothing.
+        (await Finish(run)).ShouldBe(ExitCodes.Done);
+        output.Lines[^1].ShouldStartWith("NO-REPLY ");
+    }
+
+    [Fact]
     public async Task Wait_ForARequestThatCannotBeReadThisMoment_ShouldReadItAgain()
     {
         var request = await SendAsync();

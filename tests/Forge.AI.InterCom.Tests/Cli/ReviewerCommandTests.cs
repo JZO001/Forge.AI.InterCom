@@ -303,6 +303,25 @@ public sealed class ReviewerCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task AnUnreadableOwnLetter_ShouldHoldByTheTimePassed_NotByAClockCorrection()
+    {
+        // The reviewer, letter 88: how long the hold has lasted is measured on the monotonic clock, so a correction of
+        // the operating system's clock neither ends it early nor makes it last longer.
+        var request = await SendAsync();
+        var reply = Path.Combine(_box, FromReviewer(2, LetterHeader.ForReply(Request(1, T0).Name, At(0.2))));
+        Task<(int ExitCode, IReadOnlyList<string> Lines)> run;
+        using (new FileStream(reply, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            run = ReceiptAsync(request);
+            await StillRunning(run);
+            _clock.Correct(TimeSpan.FromHours(1));
+            await StillRunning(run);
+        }
+
+        (await run).Lines.Single().ShouldBe("CLOSED 02_reviewer_to_requester.md");
+    }
+
+    [Fact]
     public async Task AnUnreadableOwnLetter_ShouldHoldTheReceipt_ThenGiveUp()
     {
         // Plan, chapter 17.3: an own letter after the request that cannot be read may be the receipt or the reply.

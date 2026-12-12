@@ -91,7 +91,8 @@ internal sealed class WatcherSlot : IDisposable
     /// have read the request just before it was withdrawn. Writing the request may take up to <paramref name="stuck"/>
     /// on top, while another handle holds the file.</param>
     /// <param name="stuck">How long a file of the slot may stay blocked before the mailbox counts as unusable.</param>
-    /// <param name="time">The wall clock: every wait here is operational, not a protocol time.</param>
+    /// <param name="time">The system's clock: every wait here is operational, not a protocol time, and is measured on
+    /// its monotonic timestamp; only the times written into the slot's files are its wall time.</param>
     /// <param name="cancellationToken">Stops the waiting.</param>
     public static Task<(ClaimOutcome Outcome, WatcherSlot? Slot, WatcherInstance? Other)> ClaimAsync(
         string folder, bool replace, TimeSpan replaceWait, TimeSpan stuck, TimeProvider time,

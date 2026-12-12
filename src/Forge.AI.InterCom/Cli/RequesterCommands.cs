@@ -82,7 +82,7 @@ internal static class RequesterCommands
         var atStart = letters.Select(letter => letter.FileName).ToHashSet(StringComparer.Ordinal);
         var reported = new HashSet<string>(StringComparer.Ordinal);
         var time = session.Context.Time;
-        (string Name, DateTimeOffset Since)? unreadable = null;
+        (string Name, long Since)? unreadable = null;
         session.Line($"WAITING {requestName}");
         while (true)
         {
@@ -138,8 +138,9 @@ internal static class RequesterCommands
 
         // A later letter of the reviewer that cannot be read may be the answer: no negative decision while one is
         // there, but not forever. Only such a letter counts (the reviewer, letter 76): an outgoing letter or one of
-        // another pair cannot answer this request. Its clock is tied to its name, and starts anew for another letter.
-        bool Unreadable(IReadOnlyList<Letter> current, ref (string Name, DateTimeOffset Since)? held)
+        // another pair cannot answer this request. Its clock is tied to its name, and starts anew for another letter;
+        // it is the monotonic one, so a correction of the system's clock neither ends the hold nor stretches it.
+        bool Unreadable(IReadOnlyList<Letter> current, ref (string Name, long Since)? held)
         {
             var stuck = UnreadableAfter(session, current, request);
             if (stuck is null)
@@ -148,13 +149,12 @@ internal static class RequesterCommands
                 return false;
             }
 
-            var now = time.GetUtcNow();
             if (held?.Name != stuck.FileName)
             {
-                held = (stuck.FileName, now);
+                held = (stuck.FileName, time.GetTimestamp());
             }
 
-            if (now - held.Value.Since >= session.Settings.Stuck)
+            if (time.GetElapsedTime(held.Value.Since) >= session.Settings.Stuck)
             {
                 throw InterComException.Unusable("MAILBOX-ERROR",
                     $"{stuck.Path} could not be read for {Output.Seconds(session.Settings.StuckSeconds)} s, " +
@@ -173,7 +173,7 @@ internal static class RequesterCommands
         CancellationToken cancellationToken)
     {
         var time = session.Context.Time;
-        var since = time.GetUtcNow();
+        var since = time.GetTimestamp();
         while (true)
         {
             var letter = session.Mailbox.ReadLetters().FirstOrDefault(letter => letter.FileName == requestName) ??
@@ -183,7 +183,7 @@ internal static class RequesterCommands
                 return letter;
             }
 
-            if (time.GetUtcNow() - since >= session.Settings.Stuck)
+            if (time.GetElapsedTime(since) >= session.Settings.Stuck)
             {
                 throw InterComException.Unusable("MAILBOX-ERROR",
                     $"{letter.Path} could not be read for {Output.Seconds(session.Settings.StuckSeconds)} s.");
@@ -250,7 +250,8 @@ internal static class RequesterCommands
         arguments.Done(0, 0, "watch [--minutes N] [--once] [--after N] [--replace]");
         session.CheckMailbox();
         var time = session.Context.Time;
-        // The take-over waits by the wall clock: it is an operational timeout, not a protocol time.
+        // The take-over waits on the system's clock, not the session's: it is an operational timeout, not a protocol
+        // time.
         var (outcome, slot, other) = await WatcherSlot.ClaimAsync(session.Mailbox.ParticipantFolder(session.Me.Id),
             replace, session.Settings.Replace, session.Settings.Stuck, TimeProvider.System, cancellationToken)
             .ConfigureAwait(false);
@@ -274,9 +275,8 @@ internal static class RequesterCommands
             session.Line($"WATCHING {session.Mailbox.Path} until {Output.Time(until)} as {session.Me.Id}, " +
                 $"instance {slot!.Instance.Id}");
             var reported = new HashSet<string>(StringComparer.Ordinal);
-            var settling = new Dictionary<string, (long Size, DateTime Written, DateTimeOffset Since)>(
-                StringComparer.Ordinal);
-            var unreadable = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+            var settling = new Dictionary<string, (long Size, DateTime Written, long Since)>(StringComparer.Ordinal);
+            var unreadable = new Dictionary<string, long>(StringComparer.Ordinal);
             while (true)
             {
                 if (slot.StopRequested())
@@ -291,7 +291,7 @@ internal static class RequesterCommands
                 // Read every round (the reviewer, letter 76): a read in another process quiets a letter not reported
                 // yet (one still settling, a late receipt held back) in this run too, not only in the next.
                 var read = await session.Mailbox.ReadMarksAsync(session.Me.Id, cancellationToken).ConfigureAwait(false);
-                ReportUnreadable(session, letters, now, after, unreadable);
+                ReportUnreadable(session, letters, after, unreadable);
                 foreach (var (receipt, request, deadline) in LateReceipts(session, letters, after, read))
                 {
                     if (reported.Add(receipt.FileName))
@@ -309,7 +309,7 @@ internal static class RequesterCommands
                              letter.Name.Number > after && !read.Contains(letter.FileName) &&
                              !reported.Contains(letter.FileName)))
                 {
-                    if (letter.IsUnmarked && !Settled(letter, now, session.Settings.Settle, settling))
+                    if (letter.IsUnmarked && !Settled(letter, time, session.Settings.Settle, settling))
                     {
                         continue;
                     }
@@ -462,11 +462,12 @@ internal static class RequesterCommands
     /// <summary>
     /// A letter from the other side that cannot be read is reported once, as UNREADABLE, after <c>stuckSeconds</c>; it
     /// comes as NEW once it can be read. A letter that can be read again is forgotten here, so the watch keeps nothing
-    /// for it; should it become unreadable again, its clock starts anew.
+    /// for it; should it become unreadable again, its clock starts anew. The clock is the session's monotonic one.
     /// </summary>
-    internal static void ReportUnreadable(Session session, IReadOnlyList<Letter> letters, DateTimeOffset now, int after,
-        Dictionary<string, DateTimeOffset> unreadable)
+    internal static void ReportUnreadable(Session session, IReadOnlyList<Letter> letters, int after,
+        Dictionary<string, long> unreadable)
     {
+        var time = session.Context.Time;
         var stillUnreadable = letters.Where(letter => letter.Unreadable).Select(letter => letter.FileName)
             .ToHashSet(StringComparer.Ordinal);
         foreach (var name in unreadable.Keys.Where(name => !stillUnreadable.Contains(name)).ToList())
@@ -479,19 +480,21 @@ internal static class RequesterCommands
         {
             if (!unreadable.TryGetValue(letter.FileName, out var since))
             {
-                unreadable[letter.FileName] = now;
+                unreadable[letter.FileName] = time.GetTimestamp();
             }
-            else if (since != DateTimeOffset.MaxValue && now - since >= session.Settings.Stuck)
+            else if (since != long.MaxValue && time.GetElapsedTime(since) >= session.Settings.Stuck)
             {
-                unreadable[letter.FileName] = DateTimeOffset.MaxValue;
+                unreadable[letter.FileName] = long.MaxValue;
                 session.Line($"UNREADABLE {letter.FileName}: it could not be read for " +
                     $"{Output.Seconds(session.Settings.StuckSeconds)} s");
             }
         }
     }
 
-    internal static bool Settled(Letter letter, DateTimeOffset now, TimeSpan settle,
-        Dictionary<string, (long Size, DateTime Written, DateTimeOffset Since)> settling)
+    /// <summary>Whether an unmarked letter has stayed unchanged for <paramref name="settle"/>, on the monotonic clock
+    /// of <paramref name="time"/>.</summary>
+    internal static bool Settled(Letter letter, TimeProvider time, TimeSpan settle,
+        Dictionary<string, (long Size, DateTime Written, long Since)> settling)
     {
         var info = new FileInfo(letter.Path);
         if (!info.Exists)
@@ -502,11 +505,11 @@ internal static class RequesterCommands
         if (!settling.TryGetValue(letter.FileName, out var seen) || seen.Size != info.Length ||
             seen.Written != info.LastWriteTimeUtc)
         {
-            settling[letter.FileName] = (info.Length, info.LastWriteTimeUtc, now);
+            settling[letter.FileName] = (info.Length, info.LastWriteTimeUtc, time.GetTimestamp());
             return settle <= TimeSpan.Zero;
         }
 
-        return now - seen.Since >= settle;
+        return time.GetElapsedTime(seen.Since) >= settle;
     }
 
     /// <summary>The letter's first Markdown heading, for the output line; empty when it has none.</summary>

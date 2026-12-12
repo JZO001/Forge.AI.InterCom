@@ -207,8 +207,8 @@ internal sealed class Mailbox
     /// file right before its rename (plan, chapter 5), so the publish time is the successful attempt's, never an
     /// earlier one's: a rename held up past a deadline by another handle (a scanner, a sync client holding the
     /// temporary file) publishes a late letter, not one dated before the deadline (the reviewer, letter 76). Such a
-    /// handle is waited for, at most <paramref name="stuck"/> by the wall clock; then the mailbox counts as
-    /// unusable.
+    /// handle is waited for, at most <paramref name="stuck"/> on the system's monotonic clock; then the mailbox counts
+    /// as unusable.
     /// </summary>
     /// <returns>The successful attempt's stamp; null when the number turned out to be taken, by a file outside the
     /// lock, before or during an attempt. No temporary file of a failed attempt is left, unless a handle holds it (the
@@ -217,7 +217,7 @@ internal sealed class Mailbox
         string target, Func<bool> taken, TimeSpan stuck, CancellationToken cancellationToken)
         where TStamp : class
     {
-        var until = TimeProvider.System.GetUtcNow() + stuck;
+        var started = TimeProvider.System.GetTimestamp();
         while (!taken())
         {
             var temporary = newTemporary();
@@ -240,7 +240,7 @@ internal sealed class Mailbox
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 // Taken meanwhile: the loop's look says so. Otherwise a handle holds the temporary file.
-                if (!taken() && TimeProvider.System.GetUtcNow() >= until)
+                if (!taken() && TimeProvider.System.GetElapsedTime(started) >= stuck)
                 {
                     throw InterComException.Unusable("MAILBOX-ERROR",
                         $"{target} could not be published for {Output.Seconds(stuck.TotalSeconds)} s: " +
