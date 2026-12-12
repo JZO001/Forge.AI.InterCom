@@ -82,13 +82,22 @@ internal static class RequesterCommands
         var atStart = letters.Select(letter => letter.FileName).ToHashSet(StringComparer.Ordinal);
         var reported = new HashSet<string>(StringComparer.Ordinal);
         var time = session.Context.Time;
-        DateTimeOffset? unreadableSince = null;
+        (string Name, DateTimeOffset Since)? unreadable = null;
         session.Line($"WAITING {requestName}");
         while (true)
         {
             var state = RequestState.Evaluate(request, letters, session.Times);
             Report(session, state, letters, atStart, reported);
             var decision = state.Decide(time.GetUtcNow());
+            if (decision == WaitDecision.Pending && state.NextDecision - time.GetUtcNow() > Settings.MaxDuration)
+            {
+                // No wait without an end (invariant 8): a hand-written header with a far-off time would hold it for
+                // years, since the deadline arithmetic stops at the calendar's end instead of failing.
+                throw InterComException.WrongCall(string.Create(CultureInfo.InvariantCulture,
+                    $"{requestName}: its next decision, {Output.Time(state.NextDecision)}, is more than " +
+                    $"{Settings.MaxDuration.TotalDays} days away; a header with a far-off time?"));
+            }
+
             if (decision is WaitDecision.NoReceipt or WaitDecision.NoReply)
             {
                 using (await mailbox.LockAsync(cancellationToken).ConfigureAwait(false))
@@ -99,7 +108,7 @@ internal static class RequesterCommands
                 state = RequestState.Evaluate(request, letters, session.Times);
                 Report(session, state, letters, atStart, reported);
                 decision = state.Decide(time.GetUtcNow());
-                if (decision != WaitDecision.Reply && Unreadable(letters, ref unreadableSince))
+                if (decision != WaitDecision.Reply && Unreadable(letters, ref unreadable))
                 {
                     decision = WaitDecision.Pending;
                 }
@@ -127,19 +136,25 @@ internal static class RequesterCommands
             letters = mailbox.ReadLetters();
         }
 
-        // A letter that cannot be read may be the answer: no negative decision while one is there, but not forever.
-        bool Unreadable(IReadOnlyList<Letter> current, ref DateTimeOffset? since)
+        // A later letter of the reviewer that cannot be read may be the answer: no negative decision while one is
+        // there, but not forever. Only such a letter counts (Aurora, letter 76): an outgoing letter or one of another
+        // pair cannot answer this request. Its clock is tied to its name, and starts anew for another letter.
+        bool Unreadable(IReadOnlyList<Letter> current, ref (string Name, DateTimeOffset Since)? held)
         {
-            var stuck = current.FirstOrDefault(letter => letter.Unreadable);
+            var stuck = UnreadableAfter(session, current, request);
             if (stuck is null)
             {
-                since = null;
+                held = null;
                 return false;
             }
 
             var now = time.GetUtcNow();
-            since ??= now;
-            if (now - since.Value >= session.Settings.Stuck)
+            if (held?.Name != stuck.FileName)
+            {
+                held = (stuck.FileName, now);
+            }
+
+            if (now - held.Value.Since >= session.Settings.Stuck)
             {
                 throw InterComException.Unusable("MAILBOX-ERROR",
                     $"{stuck.Path} could not be read for {Output.Seconds(session.Settings.StuckSeconds)} s, " +

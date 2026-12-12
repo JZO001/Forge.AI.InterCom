@@ -303,6 +303,38 @@ public sealed class RequesterCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Wait_AnUnreadableLetterThatCannotBeTheAnswer_ShouldNotHoldTheDecision()
+    {
+        // Aurora reproduced it (letter 76): an earlier outgoing letter held open stopped the wait of another request.
+        await SendAsync();
+        var request = await SendAsync();
+        _clock.Now = At(3);
+        var otherPair = Path.Combine(_box, "03_reviewer_to_someone.md");
+
+        using (new FileStream(Path.Combine(_box, "01_requester_to_reviewer.md"), FileMode.Open, FileAccess.Read,
+                   FileShare.None))
+        using (new FileStream(otherPair, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+        {
+            var (code, lines) = await _tool.RunAsync($"wait {request}").WaitAsync(Patience);
+
+            code.ShouldBe(ExitCodes.Done);
+            lines[^1].ShouldStartWith($"NO-RECEIPT {request}");
+        }
+    }
+
+    [Fact]
+    public async Task Wait_ForARequestStampedAtTheCalendarsEnd_ShouldNotWaitForever()
+    {
+        MailboxFiles.Publish(_box, 1, "requester", "reviewer", LetterHeader.ForRequest(DateTimeOffset.MaxValue));
+
+        var (code, lines) = await _tool.RunAsync("wait 01_requester_to_reviewer.md").WaitAsync(Patience);
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines[^1].ShouldStartWith("ERROR 01_requester_to_reviewer.md: its next decision, 9999-12-31T23:59:59Z, " +
+            "is more than 7 days away");
+    }
+
+    [Fact]
     public async Task Wait_StartedAgainAfterALateReceipt_ShouldGiveTheSameNoReceipt()
     {
         var request = await SendAsync();
