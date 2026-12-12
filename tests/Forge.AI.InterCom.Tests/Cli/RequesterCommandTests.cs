@@ -370,6 +370,45 @@ public sealed class RequesterCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Status_WhileLaterLettersCannotBeRead_ShouldNameThemAndNotSayQuiet()
+    {
+        await SendAsync();
+        await SendAsync();
+        FromReviewer(3, LetterHeader.ForReply(Request(1), At(1)));
+        FromReviewer(4, LetterHeader.ForReply(Request(2), At(1)));
+        _clock.Now = At(30);
+
+        using (new FileStream(Path.Combine(_box, "03_reviewer_to_requester.md"), FileMode.Open, FileAccess.Read,
+                   FileShare.None))
+        using (new FileStream(Path.Combine(_box, "04_reviewer_to_requester.md"), FileMode.Open, FileAccess.Read,
+                   FileShare.None))
+        {
+            var (code, lines) = await _tool.RunAsync("status");
+
+            code.ShouldBe(ExitCodes.Done);
+            lines.ShouldContain("OPEN 01_requester_to_reviewer.md no-receipt deadline=2026-12-12T10:02:00Z expired " +
+                "unreadable=03_reviewer_to_requester.md");
+            lines.ShouldNotContain(line => line.StartsWith("QUIET", StringComparison.Ordinal));
+        }
+
+        (await _tool.RunAsync("status")).Lines.ShouldNotContain(line =>
+            line.StartsWith("OPEN", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Status_AReceiptAtTheCalendarsEnd_ShouldNotBreakTheMailbox()
+    {
+        await SendAsync();
+        FromReviewer(2, LetterHeader.ForReceipt(Request(1), DateTimeOffset.MaxValue));
+
+        var (code, lines) = await _tool.RunAsync("status");
+
+        code.ShouldBe(ExitCodes.Done);
+        lines.ShouldContain("OPEN 01_requester_to_reviewer.md acknowledged late-receipt " +
+            "deadline=9999-12-31T23:59:59Z");
+    }
+
+    [Fact]
     public async Task Status_ALateReceipt_ShouldReopenTheRequestWithAFreshDeadline()
     {
         await SendAsync();
@@ -434,6 +473,30 @@ public sealed class RequesterCommandTests : IDisposable
 
         await _tool.RunAsync("read 02_reviewer_to_requester.md");
         (await WatchAWhile()).ShouldNotContain(line => line.StartsWith(receipt, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Watch_ALateReceipt_ShouldBeHeldBackWhileALaterLetterCannotBeRead()
+    {
+        await SendAsync();
+        FromReviewer(2, LetterHeader.ForReceipt(Request(1), At(25)));
+        var later = Path.Combine(_box, FromReviewer(3, header: null, "Maybe the answer"));
+        _clock.Now = At(26);
+        using var stop = new CancellationTokenSource();
+        Task<int> run;
+        SynchronizedLines output;
+
+        using (new FileStream(later, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            (run, output) = _tool.Start("watch --minutes 30", stop.Token);
+            await output.WaitForAsync("WATCHING", Patience);
+            await StillRunning(run);
+            output.Lines.ShouldNotContain(line => line.StartsWith("LATE-RECEIPT", StringComparison.Ordinal));
+        }
+
+        await output.WaitForAsync("LATE-RECEIPT 02_reviewer_to_requester.md", Patience);
+        await stop.CancelAsync();
+        await Finish(run);
     }
 
     [Fact]

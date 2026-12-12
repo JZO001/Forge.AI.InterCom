@@ -57,7 +57,7 @@ internal sealed class RequestState
         Progress = progress;
         Reply = reply;
         Sent = request.Header!.Sent;
-        ReceiptWindowEnd = Sent + times.ReceiptWindow;
+        ReceiptWindowEnd = Plus(Sent, times.ReceiptWindow);
         Deadline = receipt is null ? ReceiptWindowEnd : DeadlineAfter(progress.Count);
     }
 
@@ -111,7 +111,7 @@ internal sealed class RequestState
             }
 
             var start = ReceiptInTime ? Sent : Receipt.Header!.Sent;
-            return start + Multiply(Times.ReplyTime, Progress.Count + 1) - Times.ProgressLead;
+            return Plus(Plus(start, Multiply(Times.ReplyTime, Progress.Count + 1)), -Times.ProgressLead);
         }
     }
 
@@ -174,7 +174,7 @@ internal sealed class RequestState
             throw new InvalidOperationException("Without a receipt there is no reply deadline.");
         }
 
-        return Receipt.Header!.Sent + Multiply(Times.ReplyTime, progress + 1);
+        return Plus(Receipt.Header!.Sent, Multiply(Times.ReplyTime, progress + 1));
     }
 
     /// <summary>Computes a request's state from the letters in the mailbox.</summary>
@@ -199,7 +199,7 @@ internal sealed class RequestState
         if (receipt is not null)
         {
             var receiptSent = receipt.Header!.Sent;
-            var deadline = receiptSent + times.ReplyTime;
+            var deadline = Plus(receiptSent, times.ReplyTime);
             var candidates = related
                 .Where(letter => letter.Header!.Kind == LetterKind.Progress)
                 .OrderBy(letter => letter.Header!.Progress)
@@ -219,7 +219,7 @@ internal sealed class RequestState
                 }
 
                 progress.Add(letter);
-                deadline = receiptSent + Multiply(times.ReplyTime, progress.Count + 1);
+                deadline = Plus(receiptSent, Multiply(times.ReplyTime, progress.Count + 1));
             }
         }
 
@@ -232,5 +232,23 @@ internal sealed class RequestState
             .ThenBy(letter => letter.Name.Number)
             .FirstOrDefault();
 
-    private static TimeSpan Multiply(TimeSpan span, int times) => TimeSpan.FromTicks(span.Ticks * times);
+    /// <summary>
+    /// A moment plus a span, held at the calendar's ends instead of overflowing: a hand-written header may carry any
+    /// time (e.g. <c>9999-12-31</c>), and one letter must not break the mailbox. Such a deadline simply never passes.
+    /// </summary>
+    private static DateTimeOffset Plus(DateTimeOffset moment, TimeSpan span)
+    {
+        if (span >= TimeSpan.Zero)
+        {
+            return DateTimeOffset.MaxValue - moment <= span ? DateTimeOffset.MaxValue : moment + span;
+        }
+
+        return moment - DateTimeOffset.MinValue <= -span ? DateTimeOffset.MinValue : moment + span;
+    }
+
+    /// <summary>A span times a count, held at the longest span instead of overflowing.</summary>
+    private static TimeSpan Multiply(TimeSpan span, int times) =>
+        times > 0 && span.Ticks > TimeSpan.MaxValue.Ticks / times
+            ? TimeSpan.MaxValue
+            : TimeSpan.FromTicks(span.Ticks * times);
 }

@@ -284,6 +284,25 @@ public class RequestStateTests
     }
 
     [Fact]
+    public void ATimeAtTheCalendarsEnd_ShouldGiveADeadlineThatNeverPasses()
+    {
+        // A hand-written header may carry any time; one letter must not break the mailbox.
+        var end = DateTimeOffset.MaxValue;
+        var request = Request(1, T0);
+        var lateRequest = Request(5, end);
+
+        var state = Evaluate(request, Receipt(2, request, end), Progress(3, request, 1, end));
+        var late = Evaluate(lateRequest);
+
+        state.Deadline.ShouldBe(end);
+        state.Decide(At(60)).ShouldBe(WaitDecision.NoReceipt);
+        state.IsExpired(At(60)).ShouldBeFalse();
+        state.NextProgressDue.ShouldNotBeNull();
+        late.ReceiptWindowEnd.ShouldBe(end);
+        late.Decide(At(60)).ShouldBe(WaitDecision.Pending);
+    }
+
+    [Fact]
     public void ARequestHeaderIsRequired()
     {
         var notARequest = Unmarked(1);

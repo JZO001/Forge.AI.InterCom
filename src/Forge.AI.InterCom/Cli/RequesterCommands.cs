@@ -350,9 +350,11 @@ internal static class RequesterCommands
             };
             var late = state.ReceiptLate ? " late-receipt" : string.Empty;
             var isExpired = state.IsExpired(now);
-            expired += isExpired ? 1 : 0;
+            var unreadable = UnreadableAfter(session, letters, request);
+            expired += isExpired && unreadable is null ? 1 : 0;
             session.Line($"OPEN {request.FileName} {stage}{late} deadline={Output.Time(state.Deadline)}" +
-                (isExpired ? " expired" : string.Empty));
+                (isExpired ? " expired" : string.Empty) +
+                (unreadable is null ? string.Empty : $" unreadable={unreadable.FileName}"));
         }
 
         if (expired >= 2)
@@ -399,7 +401,8 @@ internal static class RequesterCommands
     /// The late receipts of this participant's open requests (plan, chapter 4): a receipt published after the receipt
     /// window, when the requester's <c>wait</c> has already ended with NO-RECEIPT, so nobody else tells that the
     /// reviewer works on the request after all, and by when its answer is due. Decided from the publish times; left
-    /// out once marked read, once the request is answered, and at or below <c>--after</c>.
+    /// out once marked read, once the request is answered, and at or below <c>--after</c>; held back while a later
+    /// letter of the other side cannot be read, since that may be the answer.
     /// </summary>
     private static IEnumerable<(Letter Receipt, Letter Request, DateTimeOffset Deadline)> LateReceipts(
         Session session, IReadOnlyList<Letter> letters, int after, HashSet<string> read)
@@ -408,12 +411,22 @@ internal static class RequesterCommands
         {
             var state = RequestState.Evaluate(request, letters, session.Times);
             if (state.ReceiptLate && state.IsOpen && state.Receipt!.Name.Number > after &&
-                !read.Contains(state.Receipt.FileName))
+                !read.Contains(state.Receipt.FileName) && UnreadableAfter(session, letters, request) is null)
             {
                 yield return (state.Receipt, request, state.Deadline);
             }
         }
     }
+
+    /// <summary>
+    /// The first letter of the other side to this participant, after the request, that cannot be read now. It may be
+    /// the request's answer, so whether the request is open is not sure while it is there: <c>wait</c> makes no
+    /// negative decision, <c>status</c> names it and leaves the request out of QUIET, <c>watch</c> holds a late receipt
+    /// back.
+    /// </summary>
+    private static Letter? UnreadableAfter(Session session, IReadOnlyList<Letter> letters, Letter request) =>
+        letters.FirstOrDefault(letter => letter.Unreadable && letter.Name.Number > request.Name.Number &&
+            letter.Name.From == session.Other.Id && letter.Name.To == session.Me.Id);
 
     /// <summary>
     /// A letter from the other side that cannot be read is reported once, as UNREADABLE, after <c>stuckSeconds</c>; it
