@@ -135,10 +135,11 @@ Started from the main checkout, from a worktree and from the nested solution's s
 
 **The reviewer's commands:**
 
-- `inbox [--timeout S] [--replace]`: the continuous watcher. It reports new requests with their full path (`REQUEST <path>`), and after a restart the open ones too; and it sends the progress letters that are due, from the registered text (the rule for a missed progress letter: chapter 4). The reviewer reads its output at most 5 seconds apart (chapter 2, item 8).
+- `inbox [--minutes N] [--replace]` (`--timeout S` before slice 2's plan, chapter 17.4): the continuous watcher. It reports new requests with their full path (`REQUEST <request> <stage> … path=<path>`), and after a restart the open ones too; and it sends the progress letters that are due, from the registered text (the rule for a missed progress letter: chapter 4). The reviewer reads its output at most 5 seconds apart (chapter 2, item 8).
 - `pending`: lists the open requests once, and exits.
 - `respond <request> --receipt <text> --progress <text>`: puts the progress text in place, then publishes the receipt. On a repeated call `ALREADY <receipt>`, for a closed request `CLOSED <reply>`; both are regular outcomes.
 - `respond <request> --reply <file or ->`: publishes the final reply (a hand-written Markdown body too) bound to the request, and so closes the request; for a closed request `CLOSED <reply>`.
+- The details of slice 2, with `respond <request> --progress <text>` alone and the lines of every command: chapter 17.
 
 **Later, if needed:** `handled <request> --reply-file <existing reply>`: binds an unmarked file already in the mailbox to a request, one to one, with a check of direction and number; both sides read the binding. A switch-over that starts with a clean mailbox does not need it (chapter 11), so it is not part of the first version.
 
@@ -278,10 +279,189 @@ At Zoltán's request another model (Fable) also reviewed slice 1. Its verdict: t
 - ~~**The race in `RemoveStopRequest`**~~ (fixed after Aurora's letter 76): with two simultaneous replacements, one could delete the other's request between its read and its delete. Now every request is a separate file (chapter 6).
 - **The flickering unreadable letter:** if a letter is readable and unreadable by turns, the `stuckSeconds` clock restarts at every readable moment, so the limit of `wait` can be pushed out. (Since the second review `watch` does this on purpose: it forgets a letter that is readable again, and if it becomes unreadable again, its clock starts from the beginning.)
 - **`--once` with `--after`:** unread letters below `--after` are left out; `--once` exits at the first one above it. This is on purpose, but the README does not say so separately.
-- **The stamp and a large body** (Aurora, letters 79 and 82; for slice 2): an attempt takes its `sent` time before the whole body is written, so with a large body a gap remains between the stamp and the rename. Her proposal: refresh the header once the body is prepared, and a targeted test in which the deadline passes while the body is being prepared, and the successful attempt's own time decides.
+- **The stamp and a large body** (Aurora, letters 79 and 82; planned for slice 2 in chapter 17.6): an attempt takes its `sent` time before the whole body is written, so with a large body a gap remains between the stamp and the rename. Her proposal: refresh the header once the body is prepared, and a targeted test in which the deadline passes while the body is being prepared, and the successful attempt's own time decides.
 - **Linux:** there `FileShare.None` is an advisory lock (`flock`), and the rename behaves differently; the tool is measured on Windows.
 - **`QUIET` is permanent:** while two expired requests stand without a reply, `status` says `QUIET` on every run; nothing records a "came back" signal from the person.
 - **A missing test:** comparing the README's prefix list with the lines written. (The name-collision branch of publishing has been tested since the second review: `MoveIntoPlace_WhenTheNumberIsTaken…`.)
 - **The times rounded to the second** in the output: next to a letter one tick late, `sent=10:02:00Z (late)` and `by 10:02:00Z` appear; cosmetic (the second review).
 - **Product examples:** the README and the package's tags mention the names "Claude Code" and "Codex" as examples; they are not the name of a person or of a consuming project, so they stayed (Zoltán may decide otherwise).
 - ~~**Two names for the mailbox in one repository**~~ (decided, Zoltán, 2026-12-12): if the solution's name differed from the main checkout's folder name, a worktree without a solution file (a branch that branched off before the solution file) got the folder name, and the main checkout the solution's name: two mailboxes. In the code-review repository the two are the same, so it did not come up there; the old test set was also built with equal names, and hid it. Zoltán's decision: the solution file at the main checkout's root decides first (chapter 5, rule 4). What remains: if only the worktree has a solution (the main checkout is on an older branch), the worktree gets the solution's name and the main checkout its folder name; this is ruled out by the settings file's `mailboxName`, which `init` writes in.
+
+## 17. Slice 2: the reviewer's commands (plan, 2026-12-12)
+
+*Status: a plan for the reviewer's review; no code yet. Where it departs from chapter 6, it says so.*
+
+### 17.1 Scope
+
+- `respond`, `inbox` and `pending`; the progress letters the inbox sends; the reviewer's session; `read` for the reviewer.
+- The publish stamp taken after the body is written (chapter 16; the reviewer's letters 79 and 82).
+- The README: the reviewer's commands and lines, the status banner, "The reviewer's side today" and the roadmap.
+- Not in it: `init`, the templates and the kits (slice 3), the packaging (slice 4), `handled`.
+
+### 17.2 The reviewer's session
+
+- `respond`, `inbox` and `pending` run as the reviewer: `--as`, if given, must be the reviewer's id, as the requester's commands check the requester's.
+- `read` takes the role from `--as`, the requester by default, so the reviewer can mark an unmarked letter of the requester read (`read --as <reviewer id> <letter>`). `send`, `wait`, `watch`, `status` and `next` stay the requester's.
+- The settings, the mailbox, the start-up check and the lock are the same code for both roles.
+
+### 17.3 `respond`
+
+```text
+respond <request> --receipt <text> --progress <text>
+respond <request> --progress <text>
+respond <request> --reply <file | ->
+```
+
+Every form works under the publish lock, after reading the mailbox again under it.
+
+- **`--receipt <text> --progress <text>`.** Both are required: without a progress text the inbox could not extend, and the requester's deadline would pass in silence.
+  1. If the request is answered: `CLOSED <reply>`, nothing is written.
+  2. If it already has a receipt: `ALREADY <receipt>`, nothing is written; the progress text is not replaced either (`--progress` alone does that).
+  3. Otherwise the progress text is written first (17.7), then the receipt is published with the receipt text as its body. Lines: `SENT <receipt> sent=<time>[ (late)]`, then `OPEN <request> acknowledged deadline=<time> next-progress=<time>`. A receipt after the window is valid and starts the clock (chapter 4); `(late)` says so.
+  - An interruption between the text and the receipt leaves a text without a receipt. The inbox uses a text only beside a published receipt, and the next `respond --receipt` publishes the receipt.
+- **`--progress <text>` alone** replaces the registered text for the next progress letters, e.g. when the work turns out longer. It publishes nothing: `PROGRESS-TEXT <request>`. Before the receipt it is a wrong call (`ERROR`, code 1); for an answered request, `CLOSED <reply>`.
+- **`--reply <file | ->`** publishes the final reply bound to the request, with the file's text (or standard input) as its body: `SENT <reply> sent=<time>[ (late)]`.
+  - `(late)`: published after the requester's deadline in force. A late reply is still the reply; the requester's `watch` reports it as `NEW`.
+  - A reply before the receipt is allowed: inside the window it also counts as the receipt (chapter 4).
+  - For an answered request: `CLOSED <reply>`.
+  - After publishing, the registered progress text is deleted.
+  - A relative reply file is read from the caller's folder, as `send` reads its draft. An empty reply is a wrong call.
+- A request that is not in the mailbox, or is not the requester's request to the reviewer: `ERROR`, code 1.
+- **An unreadable own letter.** A letter of the reviewer's to the requester, numbered after the request, that cannot be read under the lock may be this request's receipt or reply. `respond` then reads again, outside the lock, for up to `stuckSeconds`, then gives up with `MAILBOX-ERROR`, code 2. So an unreadable receipt never leads to a second receipt, and an unreadable reply never to a progress letter after it. (The requester's rule in chapter 6 looks at the other direction: the reviewer's letters to the requester.)
+
+### 17.4 `inbox`
+
+```text
+inbox [--minutes N] [--replace]
+```
+
+The reviewer's watcher. It has one slot per role, the same as `watch` (chapter 6), with the same `RUNNING`, `BUSY`, `REPLACED` and `TIMEOUT` lines. **A change to chapter 6:** `--minutes N` (default 30, at most 7 days) instead of `--timeout S`, the same option as `watch`'s.
+
+It never writes a receipt or a reply: the receipt is the model's (chapter 2, item 8).
+
+**Its lines**, one event per line, at once:
+
+- `MAILBOX <path> (<rule>)` and `WATCHING <path> until <time> as <reviewer id>, instance <id>`.
+- `REQUEST <request> <stage>[ deadline=<time>] path=<full path>`: every open request, once per run. Those open at the start come in the first round, then each new one.
+  - The stage is that of `status`: `awaiting-receipt` (the deadline is the window's end), `no-receipt` (no deadline: a receipt now is late), `acknowledged`, `extended progress=<N>`.
+  - After a restart, `acknowledged` tells the model it has already confirmed the request.
+  - The path is last, because it may contain spaces, and it is full, so the model can open it.
+- `PROGRESS <letter> for <request> until <time>`: the inbox published a progress letter; `until` is the requester's new deadline.
+- `PROGRESS-SKIPPED <request> due=<time>: <reason>`: a progress letter was due and was not sent. The reason is `no progress text` (the receipt was written by hand, or the text is missing), or `limit reached` if 17.8 is approved. Once per due point.
+- `OVERDUE <request> deadline=<time>`: the requester's deadline passed without a reply, so the requester has decided `NO-REPLY`. A reply is still welcome, but late. Once per run.
+- `NEW <letter> path=<full path>`: an unmarked letter of the requester's. It opens and closes nothing. It is reported once it has stayed unchanged for `settleSeconds`, once per run, until `read --as <reviewer id>` marks it.
+- `UNREADABLE <letter>: …`: as in `watch`.
+
+**The progress letters.** Every round, for every open request with a receipt whose next progress letter is due (`NextProgressDue`, chapter 4: start + 20 minutes × (1 + valid progress letters) − `progressLeadSeconds`):
+
+1. It takes the publish lock and reads the mailbox again.
+2. It sends nothing if:
+   - the request has been answered;
+   - an own letter after the request cannot be read: it may be the reply. It tries again next round, and says `UNREADABLE` after `stuckSeconds`;
+   - the requester's deadline in force has passed: `OVERDUE`.
+3. Without a text: `PROGRESS-SKIPPED`.
+4. Otherwise it publishes `progress:N` with the registered text as its body; N is the number of valid progress letters plus one.
+
+**A missed due point.** One that passed while no inbox ran (a restart) is caught up at once in the first round, if the requester's deadline is still open (chapter 4, the missed progress letter).
+
+**No double sending.** Two inboxes cannot both send: one runs per role, and the number and the deadline are checked under the lock.
+
+**The guard on every attempt.** A progress letter extends only if it is stamped by the deadline in force before it (chapter 4). The stamp is taken per publishing attempt (chapter 5, 17.6), so the check is per attempt too. An attempt whose stamp is later than that deadline is not published: its temporary file is deleted, and the inbox writes `OVERDUE`. So a rename held up past the deadline by a foreign handle never publishes a progress letter that only looks valid.
+
+### 17.5 `pending`
+
+```text
+pending
+```
+
+It runs once and exits. Its lines:
+- `MAILBOX …`;
+- `INBOX none`, or `INBOX running pid=… instance=… since=…`;
+- one `OPEN` line per open request, then a closing `PENDING <n>`.
+
+The `OPEN` line has the format of `status`, with the reviewer's next progress time:
+
+```text
+OPEN <request> <stage>[ late-receipt] deadline=<time>[ expired][ next-progress=<time>][ no-progress-text][ unreadable=<letter>]
+```
+
+`INBOX none` beside an acknowledged request means that nothing extends it: the kit (slice 3) tells the model to start the inbox.
+
+### 17.6 The stamp after the body (the reviewer's letters 79 and 82)
+
+Today an attempt takes its stamp first, then writes the header and the body (`Mailbox.PublishAsync`). With a long reply, the stamp can be noticeably earlier than the rename. From slice 2, an attempt:
+
+1. writes the temporary file with the header and the body, the header carrying a placeholder time;
+2. right before the rename, takes the stamp and writes the header line again in place. The header has a fixed width for a given kind and request (`sent=` always has seven decimals and a four-digit year), so the rewrite changes only those bytes;
+3. checks the number (invariant 4) and, for a progress letter, the guard (17.4), then renames.
+
+The stamp is then the moment right before the rename, whatever the body's size.
+
+**Test:** a body write that moves the manual clock past a deadline. The published letter carries the later time, and a progress letter is refused.
+
+### 17.7 State
+
+- `.intercom/<reviewer id>/progress/<request file name>`: the registered progress text.
+  - UTF-8, written under the publish lock as a temporary file, then a rename.
+  - `respond --reply` deletes it; the inbox deletes a leftover for an answered request.
+  - It is not protocol state: without a receipt it is never used.
+- `.intercom/<reviewer id>/read`: the reviewer's read marks (for unmarked letters).
+- `.intercom/<reviewer id>/watch.lock`, `watch.instance`, `watch.stop.*`: the inbox's slot.
+
+### 17.8 How far the inbox may extend alone (a question for Zoltán)
+
+The inbox is a process: it keeps extending from the registered text whether or not the model is still at work. This is the objection that decision 8 raises against a machine receipt.
+
+**Its bound today** is its own end (`--minutes`, default 30): a model that stops restarting it gets at most two more progress letters. The kit (slice 3) restarts the inbox only from the model's turn, never from an unattended loop.
+
+**The question:** should the automatic progress letters also be capped per request?
+
+**Recommendation:** yes.
+- A setting `progressLimit`, default 3: 80 minutes in all, with the receipt's 20.
+- `respond <request> --progress <text>` renews it, as a sign that the model is still at work.
+- After the limit: `PROGRESS-SKIPPED … limit reached`, and the requester's deadline runs out.
+- The requester's side does not change.
+
+### 17.9 Names in the code (a question for Zoltán)
+
+The XML documentation ships in the package (`tools/<tfm>/any/Forge.AI.InterCom.xml`) and names the reviewer agent twice (`WatcherSlot`). Six source comments and four test comments name a person or an agent. New comments in slice 2 cite roles ("the reviewer's letter 79").
+
+**The question:** rewrite the existing ones the same way?
+
+**Recommendation:** yes. Invariant 1 covers the code, and the XML documentation makes the comments part of the package.
+
+### 17.10 Tests, and when the slice is done
+
+**In-process tests**, on the `ManualClock`, with the real file system in a temporary mailbox:
+- `respond`:
+  - a receipt in time and a late one (`(late)`), `ALREADY`, `CLOSED`, the progress text required;
+  - `--progress` alone, before and after the receipt;
+  - a reply before the receipt (inside and after the window), a late reply, an empty reply, a foreign or missing request;
+  - two `respond --receipt` at once (two tasks): one receipt;
+  - an unreadable own receipt: no second receipt, and `MAILBOX-ERROR` after `stuckSeconds`.
+- `inbox`:
+  - `REQUEST` lines at the start and for a new request, once per run, and the stage after a restart;
+  - a progress letter at its due time, with its number;
+  - none without a text (`PROGRESS-SKIPPED`), none after a reply, none after the deadline (`OVERDUE`);
+  - a missed progress letter caught up at the start;
+  - the race between the reply and the progress letter, in each order;
+  - an unreadable own letter holds the progress letter;
+  - an unmarked letter of the requester: `NEW`, then quiet after `read --as`;
+  - an interruption between the text and the receipt: a text without a receipt sends nothing, and the next `respond --receipt` publishes.
+- The stamp after the body (17.6), with the guard.
+- `pending`: its lines and `PENDING <n>`.
+- A whole round with the requester's side unchanged: `send`, `respond --receipt`, a progress letter from the inbox, `respond --reply`, and `wait` decides `REPLY`.
+
+**Real processes**, in a scratch mailbox (`FORGE_INTERCOM_MAILBOX`), with short times:
+- `send --wait` in one process, `inbox` and `respond` in others, through a whole round with a progress letter;
+- two `respond --receipt` processes at once;
+- an inbox killed, and restarted after a due point (the missed progress letter);
+- `inbox --replace`.
+
+**A mutation check for each rule:** the guard, the contiguous number, no progress letter after a reply, `ALREADY`, `CLOSED`, the text required, the hold on an unreadable own letter, the stamp after the body.
+
+**Done when:**
+- all of the above is green on both targets, three runs in a row;
+- the README is updated: the status banner, the reviewer's commands, the output table, "The reviewer's side today" replaced, the roadmap;
+- chapter 16 is brought up to date;
+- the reviewer has reviewed it, then Zoltán.
