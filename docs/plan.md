@@ -537,7 +537,7 @@ Her answers to the three questions: the round's order and the one look at the no
 
 ## 18. Slice 3: `init`, the templates and the kits (plan, 2026-12-12)
 
-*Status: plan. Zoltán handed the slice's decisions to Claude, to be taken after consulting the reviewer (2026-12-12, late evening: "a döntéseket a harmadik szeletben hozd meg te, miután egyeztettél Aurorával" ("take the decisions in the third slice yourself, after consulting Aurora")). Every choice below is marked as decided by whom.*
+*Status: plan, reviewed (letters 95–97, 18.13) and decided. Zoltán handed the slice's decisions to Claude, to be taken after consulting the reviewer (2026-12-12, late evening: "a döntéseket a harmadik szeletben hozd meg te, miután egyeztettél Aurorával" ("take the decisions in the third slice yourself, after consulting Aurora")). The reviewer's points are built into the sections below; 18.13 lists them.*
 
 ### 18.1 Scope
 
@@ -558,7 +558,8 @@ The code-review repository runs the protocol today with two scripts, a Claude Co
 | The requester's Claude Code command: before a letter `--status` and `QUIET`; start the Monitor for 30 minutes and start it again at every expiry; read a letter on `NEW` and mark it read; the waits of 2 and 20 minutes; the opinion's weight | The `claude-code` kit (the command) and `requester.md`; the waits are `wait`'s |
 | The protocol document: the folder and the file names; the requester's letter (kind, branch and worktree, what is asked, the answer requested); the reviewer's answer (verdict; required, suggested, nice to have; the answers); the receipt first, in the request's language; the 20-minute waits; when the reviewer does not answer; the opinion's weight | `protocol.md` (the folder, the names, the kinds, the times, the language rule), `requester.md` (the letter, the waits, `QUIET`, the weight), `reviewer.md` (the receipt first, the answer's shape, reviewing without writing the worktree) |
 | The reviewer's operating notes: the components; start-up, processing and recovery in the active Codex turn; reviewing without writing the worktree; the diagnostics; the past reviews' lessons | The `codex` kit (start-up, the turn's life cycle, recovery, diagnostics in the tool's terms); `reviewer.md` (reviewing without writing the worktree); the past reviews' lessons stay in the repository: they are its own |
-| The rules of the repository: when the plan and the code go to review; the watcher runs all the time; the absolute mailbox path in every letter | Stay in the repository as its thin layer (chapter 8); the mailbox path is the tool's (`MAILBOX`), so a letter names the worktree, not the mailbox |
+| The rules of the repository: when the plan and the code go to review; the watcher runs all the time; the branch and merge rules; the measurements and the past faults | Stay in the repository as its thin layer (chapter 8) |
+| The absolute worktree path in every letter | `requester.md`'s letter: the reviewer finds the source only from it; the mailbox's path is the tool's (`MAILBOX`) |
 
 ### 18.3 The files `init` writes
 
@@ -593,7 +594,8 @@ The two kits are options: `--requester-kit claude-code|none` and `--reviewer-kit
 
 - **Absent:** `init` writes it with `requester.id`, `requester.name`, `reviewer.id`, `reviewer.name` and `mailboxName`, the name resolved by the rules of chapter 5 at that moment, so every later command, and every worktree, uses the same name.
 - **Present:** `init` reads it (an invalid file is a wrong call, as for every command), and adds only a missing key among those five. A key given as an option that differs from the file's value is a wrong call: the file decides, and the error says where to change it. A file with comments is not rewritten (rewriting would drop them): a missing key is then a wrong call that names the line to add.
-- **Never baked in:** `mailboxRoot`, and nothing from `FORGE_INTERCOM_MAILBOX` or `FORGE_INTERCOM_MAILBOX_ROOT`: those are a machine's or a test's, not the repository's. The name rules of chapter 5 decide `mailboxName` without the environment.
+- **Never baked in:** `mailboxRoot`, and nothing from the `FORGE_INTERCOM_*` environment variables: those are a machine's or a test's, not the repository's, and a local trial must not commit a shorter deadline or another role into the guides (the reviewer, letter 97). The templates render from the file and the code's defaults only; the name rules of chapter 5 decide `mailboxName` without the environment.
+- **A name** is one line a template and an output line can carry: a letter or a digit first, then letters, digits, spaces, dots, apostrophes and hyphens, at most 64 characters (the reviewer, letter 97: a line break or a Markdown sign must not break a template). The rule holds for the settings file too, for every command.
 - **Names:** `--requester <id>`, `--requester-name <name>`, `--reviewer <id>`, `--reviewer-name <name>`; the ids follow the participant id rule (lower-case letters, digits and hyphens, starting with a letter); a name left out is the id with its first letter in upper case. Chapter 6's signature had the ids only; chapter 11's first switch-over needs the names too.
 
 ### 18.6 The record, and `--update`
@@ -602,15 +604,25 @@ The two kits are options: `--requester-kit claude-code|none` and `--reviewer-kit
 
 **Paths in the record** are checked before any write or delete: relative, with forward slashes, without `..` or a root, and one of the paths a kit of this or an earlier version writes. The record is a tracked file anyone can edit; a path outside these is an error, and nothing is written.
 
-**Writing:** every file atomically (a temporary file beside it and a replacing rename, the foreign-handle retry of chapter 5), and the record last. An interrupted run is finished by the next one, because a file whose text already equals its new rendering counts as up to date, whatever the record says (case 4).
+**Writing, and an interrupted run** (the reviewer, letter 97: the record written last alone left an interrupted first `init`, and a new kit file, unidentifiable). The record itself is the run's journal:
+1. `init` decides every file first (the cases below); a conflict stops the run before any write, the settings and the mailbox's `README.md` included.
+2. Before the first change it writes the record with a `next` part: the hash every file will have when the run is done (or "deleted"). The `files` part keeps what was true before.
+3. It writes and deletes the files, each atomically (a temporary file beside it and a replacing rename, with the foreign-handle retry of chapter 5).
+4. It writes the record again: `files` becomes `next`, and `next` goes.
+
+A run that finds a `next` part, plain `init` too, finishes the interrupted one: a file whose text has the hash of `next` or of `files` is the tool's; one that matches neither was changed by hand (`KEPT`), or, where `files` knows no such path, it is foreign (`CONFLICT`). So an interrupted first `init`, and an interrupted `--update` that added a kit file, are finished, not refused. An I/O failure in step 3 leaves a partial result; the last line says so, and the next run finishes it.
+
+**The physical targets** (the reviewer, letter 97): every path is checked again on the disk, right before its write or delete: no component between the root and the file (the record too) may be a reparse point (a junction or a symbolic link): an allowed name under a linked folder could reach outside the repository. And right before it overwrites or deletes a file, `init` reads its hash again: a file an editor changed after the decision is `KEPT`, not lost. A file that is not valid UTF-8 is `KEPT` and named.
+
+**Two `init` at once:** a lock bound to the root (a lock file in the system's temporary folder, named by a hash of the root's full path, so the repository gets no extra file; the operating system releases it with the process) makes the second wait for the first, then see its result (`UNCHANGED`). The mailbox's `README.md` is written under the mailbox's publish lock.
 
 **The cases**, each with its line. Before writing anything, `init` decides every file; a conflict stops the whole run, and nothing is written.
 
 | | Situation | What `init` does | Line |
 | --- | --- | --- | --- |
 | 1 | `init` without a record, no file in the way | writes the settings, every file, then the record | `WROTE <path>` per file |
-| 2 | `init` without a record, a target file already there | nothing at all (exit 1) | `CONFLICT <path>: it is not a file of forge-intercom init`, then `ERROR …` |
-| 3 | plain `init` with a record | nothing (exit 1) | `ERROR … already initialised; run init --update` |
+| 2 | `init` without a record, a target file already there (not matching a `next` hash) | nothing at all (exit 1) | `CONFLICT <path>: it is not a file of forge-intercom init`, then `ERROR …` |
+| 3 | plain `init` with a finished record (no `next`) | nothing (exit 1) | `ERROR … already initialised; run init --update` |
 | 4 | `--update`, the file's text equals the new rendering | nothing to write; the record gets its hash | `UNCHANGED <path>` |
 | 5 | `--update`, the file unchanged since the record, the rendering differs | writes the new rendering | `UPDATED <path>` |
 | 6 | `--update`, the file changed by hand since the record | keeps it; the record keeps the old hash, so it stays named | `KEPT <path>: changed by hand; delete it and run init --update for the new version` |
@@ -620,6 +632,7 @@ The two kits are options: `--requester-kit claude-code|none` and `--reviewer-kit
 | 10 | `--update`, a recorded file that no kit writes any more (a newer version, or a kit set to `none`), unchanged | deletes it | `REMOVED <path>` |
 | 11 | as 10, but changed by hand | keeps it, and drops it from the record | `KEPT <path>: no longer generated; changed by hand, so left in place` |
 | 12 | `--update` without a record | nothing (exit 1) | `ERROR … not initialised; run init` |
+| 13 | any run, a record with a `next` part | finishes the interrupted run, as above | the lines of the cases |
 
 A change of the ids or the names in the settings needs no case of its own: every file renders anew, and cases 4–6 apply.
 
@@ -627,7 +640,8 @@ A change of the ids or the names in the settings needs no case of its own: every
 
 The mailbox lies outside the repository, and every worktree shares it, so the record cannot own its `README.md`. Its own rule:
 - `init` and `init --update` create the mailbox if it is not there (the start-up check of chapter 5) and write `README.md` into it if there is none, or replace it if its first line is the tool's marker (`<!-- forge-intercom: mailbox readme -->`): then it is the tool's own.
-- A `README.md` without the marker (a person's, or an older protocol's copy) is left alone: `KEPT <mailbox>/README.md: not written by forge-intercom`.
+- A `README.md` without the marker (a person's, or an older protocol's copy) is left alone: `KEPT <mailbox>/README.md: not written by forge-intercom`; a folder in its place too. The README says that the marker makes it the tool's, and that removing the marker hands it to the person (the reviewer, letter 97).
+- Its text depends on neither the machine nor the worktree nor the kits (the names and the mailbox's name only), so every checkout writes the same, and the tool writes it only when its text differs.
 - Its text: what the folder is, the file names, that the tool writes the letters, and which repository's settings name the mailbox. It is not a letter (its name is not one), so no command reads it.
 
 ### 18.8 The line for the instruction file
@@ -638,7 +652,11 @@ The mailbox lies outside the repository, and every worktree shares it, so the re
 ADD-LINE <file>: <the line>
 ```
 
-The line names the three generated files and the kit files, with the two names, e.g. "The letters between {{requester.name}} (requester) and {{reviewer.name}} (reviewer): `AI/Forge.AI.InterCom/protocol.md`; …". `<file>` is `AGENTS.md` when it exists (Codex reads it, and Claude Code through a `CLAUDE.md` that imports it), else `CLAUDE.md` when it exists, else `AGENTS.md`. When that file already holds the line, `init` says `LINE-PRESENT <file>` instead.
+One line per side whose kit is chosen; a kit set to `none` gets none, so no out-of-date line is offered (the reviewer, letter 97). The lines ask for an action, not only list files: a plain link is not loaded on its own.
+- **The reviewer (`codex`):** always into `AGENTS.md`, which Codex reads, even where the repository had only `CLAUDE.md` so far: "Before starting or resuming the review watch for {{requester.name}}'s letters, read `AI/Forge.AI.InterCom/codex.md` and follow its active-turn workflow."
+- **The requester (`claude-code`):** into `CLAUDE.md`, or into `AGENTS.md` when `CLAUDE.md` imports it (an `@AGENTS.md` line): "Before writing to {{reviewer.name}} or watching for {{reviewer.name}}'s letters, read `AI/Forge.AI.InterCom/requester.md` and follow it; `/forge-intercom.watch` runs the watch."
+
+When the file already holds the line, `init` says `LINE-PRESENT <file>` instead.
 
 ### 18.9 The lines and the exit codes
 
@@ -647,12 +665,12 @@ The line names the three generated files and the kit files, with the two names, 
 ### 18.10 The reviewer's kit: the Codex turn
 
 The kit turns the reviewer's operating notes of today into the tool's terms (18.2), and keeps the life cycle the reviewer measured (chapter 8; letter 70: 24.4 s in an active turn, 259.5 s in a closed one):
-1. At start: `pending`, then `inbox --replace` in the active turn's command session, kept running without an end.
+1. At start: `pending`, then `inbox` in the active turn's command session, kept running without an end. Not `--replace` as a first step: it would stop an inbox another active turn reads (the reviewer, letter 97). `RUNNING` means another instance runs, and its output is not this turn's: find that session, or decide on a replacement explicitly.
 2. The output is read at most 5 seconds apart. A process that runs and a path that is printed prove only that a letter was noticed, not that someone reads it.
 3. A `REQUEST` line: open the letter, recognise its language, and as the next action `respond --receipt … --progress …` in that language, within the receipt window. The review comes after the receipt.
 4. The review reads the worktree the letter names, writes nothing in it, and keeps a reproduction outside it (`reviewer.md`).
 5. `respond --reply`; check the `SENT` line; tell the person the verdict and the letter's number in an interim message; go back to the output.
-6. `pending` at start, after a break, and every minute while the output is quiet; an `inbox` that exits: read its last line, start it again with `--replace`, then `pending`.
+6. `pending` at start, after a break, and every minute while the output is quiet; an `inbox` that exits: read its last line, run `pending`, and start it again as at start. `--replace` is a decision of its own, for an identified old instance whose output nobody reads. An `acknowledged` request gets no second receipt; for longer work, `respond --renew`.
 7. A restricted sandbox (`workspace-write`) needs the mailbox as a writable root; the start-up check shows it when it does not work (chapter 11, item 4).
 8. The turn and the inbox run until the person asks them to stop.
 
@@ -661,6 +679,10 @@ Waking a closed turn on its own stays out of the first version (chapter 8).
 ### 18.11 Tests
 
 - **`init`:** every case of 18.6 on a scratch git layout built from files (as the locator tests do), with `--root` and `FORGE_INTERCOM_MAILBOX`; no test runs `init` in a real repository, and none touches Documents.
+- **Interruptions** (the reviewer, letter 97): a run stopped before the first generated file, before a new kit file, before a kit's removal, and before the final record; the next run finishes each.
+- **The physical targets:** an allowed name under a linked folder (a junction); a file changed between the decision and the write; two `init` at once in one checkout; a file that is not valid UTF-8.
+- **The lines:** the entry files of both CLIs point to the chosen kits; a kit set to `none` leaves no line; the settings' times and names, not the environment's, are rendered; a name with a line break or a Markdown sign is refused.
+- **The mailbox's `README.md`:** absent, the tool's, a person's (no marker), a folder in its place.
 - **Normalisation:** a generated file turned to CRLF, or given a BOM, is `UNCHANGED`, not `KEPT`.
 - **The record:** a path with `..`, a rooted path, and an unknown path are errors before any write.
 - **The settings:** absent, complete, missing a key, with comments, an option against the file; the environment's mailbox overrides never written.
@@ -675,3 +697,13 @@ Waking a closed turn on its own stays out of the first version (chapter 8).
 3. Rendering the times into the files (18.4), or only naming the keys?
 4. The mailbox's `README.md` rule (18.7).
 5. What of today's reviewer notes must be in the generic kit, and what is the repository's own?
+
+### 18.13 The reviewer's review of the plan (letters 95–97), and the decisions
+
+Her verdict: the division can go. Two points before coding, both taken:
+1. **An interrupted run:** the record written last alone could not identify an interrupted first `init` or a new kit file. Of her two contracts, the automatic one is taken, with the record as the journal (its `next` part, 18.6): a run that finds one finishes the interrupted run.
+2. **The physical targets:** no reparse point on a write or delete path under the root, the hash read again right before a change, a lock bound to the root, the mailbox's `README.md` under the publish lock (18.6, 18.7).
+
+Her answers, taken: `codex.md` is the right place, but the `AGENTS.md` line must ask for the action, and each CLI needs its own entry line (18.8); the reviewer's start is `pending` then `inbox`, without an automatic `--replace` (18.10); the times rendered from the settings and the defaults, never from the environment, with tests, and names that cannot break a template (18.5); the mailbox `README.md` rule, with the marker's meaning said in it (18.7); the kit's general part and the repository's own part as in 18.2, whose last row names the worktree's path, not the mailbox's.
+
+Decided by Claude on Zoltán's handover (18, status line), after this review.
