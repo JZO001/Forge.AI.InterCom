@@ -213,58 +213,85 @@ public sealed class MailboxTests : IDisposable
         (await reading.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBe(["02_reviewer_to_requester.md"]);
     }
 
-    /// <summary>A written letter under its temporary name, and where it goes.</summary>
-    private (string Temporary, string Target) Written()
+    /// <summary>
+    /// A reviewer's answer put into place attempt by attempt, as <see cref="Mailbox.PlaceAsync{TStamp}"/> does: each
+    /// attempt is stamped with the next of the given times, and a scanner grabs the temporary file of the attempts it
+    /// is told to, so their rename fails.
+    /// </summary>
+    private sealed class Attempts(string folder, Letter request, DateTimeOffset[] stamps, Func<int, bool> scanned)
+        : IDisposable
     {
-        var box = _temp.CreateFolder("box", ".intercom");
-        var temporary = Path.Combine(box, "publish-test.tmp");
-        File.WriteAllText(temporary, "# Plan\n");
-        return (temporary, _temp.Combine("box", "01_requester_to_reviewer.md"));
-    }
+        private readonly List<FileStream> _scanner = [];
 
-    [Fact]
-    public async Task MoveIntoPlace_WhileAForeignHandleHoldsTheTemporaryForAMoment_ShouldWaitForIt()
-    {
-        var (temporary, target) = Written();
+        public int Count { get; private set; }
 
-        var scanner = new FileStream(temporary, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var moving = Mailbox.MoveIntoPlaceAsync(temporary, target, () => File.Exists(target),
-            TimeSpan.FromSeconds(10), CancellationToken.None);
-        await Task.Delay(200);
-        moving.IsCompleted.ShouldBeFalse();
-        await scanner.DisposeAsync();
+        public string NewTemporary() => Path.Combine(folder, $"publish-{Guid.NewGuid():N}.tmp");
 
-        (await moving.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeTrue();
-        File.ReadAllText(target).ShouldBe("# Plan\n");
-        File.Exists(temporary).ShouldBeFalse();
-    }
-
-    [Fact]
-    public async Task MoveIntoPlace_WhenTheNumberIsTaken_ShouldGiveUpAtOnceAndRemoveTheTemporary()
-    {
-        var (temporary, target) = Written();
-        File.WriteAllText(target, "# by hand");
-
-        (await Mailbox.MoveIntoPlaceAsync(temporary, target, () => File.Exists(target), TimeSpan.FromSeconds(10),
-            CancellationToken.None)).ShouldBeFalse();
-
-        File.ReadAllText(target).ShouldBe("# by hand");
-        File.Exists(temporary).ShouldBeFalse();
-    }
-
-    [Fact]
-    public async Task MoveIntoPlace_WhenTheTemporaryStaysHeld_ShouldSayTheMailboxIsUnusable()
-    {
-        var (temporary, target) = Written();
-
-        using (new FileStream(temporary, FileMode.Open, FileAccess.Read, FileShare.Read))
+        public LetterHeader Write(string temporary)
         {
-            var exception = await Should.ThrowAsync<InterComException>(() => Mailbox.MoveIntoPlaceAsync(temporary,
-                target, () => File.Exists(target), TimeSpan.FromMilliseconds(200), CancellationToken.None));
+            var header = LetterHeader.ForReply(request.Name, stamps[Math.Min(Count, stamps.Length - 1)]);
+            File.WriteAllText(temporary, header.Format() + "\n\n# Answer\n");
+            if (scanned(Count++))
+            {
+                _scanner.Add(new FileStream(temporary, FileMode.Open, FileAccess.Read, FileShare.Read));
+            }
 
-            exception.Prefix.ShouldBe("MAILBOX-ERROR");
+            return header;
         }
 
+        public void Dispose() => _scanner.ForEach(handle => handle.Dispose());
+    }
+
+    [Fact]
+    public async Task Place_WhenARenameIsHeldUpPastTheDeadline_ShouldStampTheSuccessfulAttempt()
+    {
+        // The deadline is 10:20:30; the first attempt, stamped 10:20:24, is held up; the next succeeds at 10:20:36.
+        var folder = _temp.CreateFolder("box", ".intercom");
+        var target = _temp.Combine("box", "03_reviewer_to_requester.md");
+        var request = Letters.Request(1, Letters.T0);
+        var receipt = Letters.Receipt(2, request, Letters.At(0.5));
+        using var attempts = new Attempts(folder, request, [Letters.At(20.4), Letters.At(20.6)],
+            attempt => attempt == 0);
+
+        var stamp = await Mailbox.PlaceAsync(attempts.NewTemporary, attempts.Write, target, () => File.Exists(target),
+            TimeSpan.FromSeconds(10), CancellationToken.None);
+
+        attempts.Count.ShouldBe(2);
+        stamp!.Sent.ShouldBe(Letters.At(20.6));
+        var published = LetterHeader.Parse(File.ReadLines(target).First());
+        published!.Sent.ShouldBe(Letters.At(20.6));
+        var reply = new Letter(new LetterName(3, "reviewer", "requester"), published, target);
+        RequestState.Evaluate(request, [request, receipt, reply], ProtocolTimes.Default).Decide(Letters.At(21))
+            .ShouldBe(WaitDecision.NoReply);
+    }
+
+    [Fact]
+    public async Task Place_WhenTheNumberIsTaken_ShouldGiveUpAtOnceAndLeaveNothing()
+    {
+        var folder = _temp.CreateFolder("box", ".intercom");
+        var target = _temp.Combine("box", "03_reviewer_to_requester.md");
+        File.WriteAllText(target, "# by hand");
+        using var attempts = new Attempts(folder, Letters.Request(1, Letters.T0), [Letters.T0], _ => false);
+
+        (await Mailbox.PlaceAsync(attempts.NewTemporary, attempts.Write, target, () => File.Exists(target),
+            TimeSpan.FromSeconds(10), CancellationToken.None)).ShouldBeNull();
+
+        File.ReadAllText(target).ShouldBe("# by hand");
+        Directory.EnumerateFiles(folder, "*.tmp").ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Place_WhenEveryAttemptIsHeldUp_ShouldSayTheMailboxIsUnusable()
+    {
+        var folder = _temp.CreateFolder("box", ".intercom");
+        var target = _temp.Combine("box", "03_reviewer_to_requester.md");
+        using var attempts = new Attempts(folder, Letters.Request(1, Letters.T0), [Letters.T0], _ => true);
+
+        var exception = await Should.ThrowAsync<InterComException>(() => Mailbox.PlaceAsync(attempts.NewTemporary,
+            attempts.Write, target, () => File.Exists(target), TimeSpan.FromMilliseconds(200),
+            CancellationToken.None));
+
+        exception.Prefix.ShouldBe("MAILBOX-ERROR");
         File.Exists(target).ShouldBeFalse();
     }
 }

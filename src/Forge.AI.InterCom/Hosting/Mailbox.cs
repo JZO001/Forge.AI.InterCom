@@ -117,13 +117,17 @@ internal sealed class Mailbox
                 continue;
             }
 
-            var stamped = header(_time.GetUtcNow());
-            var temporary = System.IO.Path.Combine(StateFolder, $"publish-{Guid.NewGuid():N}.tmp");
-            File.WriteAllText(temporary, stamped.Format() + "\n\n" + body.TrimStart('\uFEFF'), Utf8NoBom);
-
             // A hand-written file may have taken the number meanwhile, in either direction: look again.
-            if (await MoveIntoPlaceAsync(temporary, target, () => NumberTaken(number), _stuck, cancellationToken)
-                    .ConfigureAwait(false))
+            var stamped = await PlaceAsync(
+                () => System.IO.Path.Combine(StateFolder, $"publish-{Guid.NewGuid():N}.tmp"),
+                temporary =>
+                {
+                    var stamp = header(_time.GetUtcNow());
+                    File.WriteAllText(temporary, stamp.Format() + "\n\n" + body.TrimStart('\uFEFF'), Utf8NoBom);
+                    return stamp;
+                },
+                target, () => NumberTaken(number), _stuck, cancellationToken).ConfigureAwait(false);
+            if (stamped is not null)
             {
                 return new Letter(name, stamped, target);
             }
@@ -133,49 +137,61 @@ internal sealed class Mailbox
     }
 
     /// <summary>
-    /// Renames a written letter into place, never overwriting: true once it is there; false when its number turned
-    /// out to be taken, by a file outside the lock, before or during the rename. Another handle that holds the
-    /// temporary file for a moment (a scanner, a sync client) is waited for, at most <paramref name="stuck"/> by the
-    /// wall clock; then the mailbox counts as unusable. The temporary file is removed unless it was moved.
+    /// Puts a file into place by a rename that never overwrites. Every attempt stamps and writes a fresh temporary
+    /// file right before its rename (plan, chapter 5), so the publish time is the successful attempt's, never an
+    /// earlier one's: a rename held up past a deadline by another handle (a scanner, a sync client holding the
+    /// temporary file) publishes a late letter, not one dated before the deadline (Aurora, letter 76). Such a handle
+    /// is waited for, at most <paramref name="stuck"/> by the wall clock; then the mailbox counts as unusable.
     /// </summary>
-    internal static async Task<bool> MoveIntoPlaceAsync(string temporary, string target, Func<bool> taken,
-        TimeSpan stuck, CancellationToken cancellationToken)
+    /// <returns>The successful attempt's stamp; null when the number turned out to be taken, by a file outside the
+    /// lock, before or during an attempt. No temporary file of a failed attempt is left, unless a handle holds it (the
+    /// next publish removes it).</returns>
+    internal static async Task<TStamp?> PlaceAsync<TStamp>(Func<string> newTemporary, Func<string, TStamp> write,
+        string target, Func<bool> taken, TimeSpan stuck, CancellationToken cancellationToken)
+        where TStamp : class
     {
-        var moved = false;
-        try
+        var until = TimeProvider.System.GetUtcNow() + stuck;
+        while (!taken())
         {
-            var until = TimeProvider.System.GetUtcNow() + stuck;
-            while (!taken())
+            var temporary = newTemporary();
+            var moved = false;
+            try
             {
-                try
+                var stamp = write(temporary);
+
+                // The number is looked at again right before the rename (invariant 4): a hand-written file may have
+                // taken it while this attempt was written.
+                if (taken())
                 {
-                    File.Move(temporary, target, overwrite: false);
-                    moved = true;
-                    return true;
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                {
-                    // Taken meanwhile: the loop's look says so. Otherwise a handle holds the temporary file.
-                    if (!taken() && TimeProvider.System.GetUtcNow() >= until)
-                    {
-                        throw InterComException.Unusable("MAILBOX-ERROR",
-                            $"{target} could not be published for {Output.Seconds(stuck.TotalSeconds)} s: " +
-                            exception.Message, exception);
-                    }
+                    return null;
                 }
 
-                await Task.Delay(TimeSpan.FromMilliseconds(15), cancellationToken).ConfigureAwait(false);
+                File.Move(temporary, target, overwrite: false);
+                moved = true;
+                return stamp;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Taken meanwhile: the loop's look says so. Otherwise a handle holds the temporary file.
+                if (!taken() && TimeProvider.System.GetUtcNow() >= until)
+                {
+                    throw InterComException.Unusable("MAILBOX-ERROR",
+                        $"{target} could not be published for {Output.Seconds(stuck.TotalSeconds)} s: " +
+                        exception.Message, exception);
+                }
+            }
+            finally
+            {
+                if (!moved)
+                {
+                    TryDelete(temporary);
+                }
             }
 
-            return false;
+            await Task.Delay(TimeSpan.FromMilliseconds(15), cancellationToken).ConfigureAwait(false);
         }
-        finally
-        {
-            if (!moved)
-            {
-                TryDelete(temporary);
-            }
-        }
+
+        return null;
     }
 
     /// <summary>Whether a letter with this number is in the folder, in either direction.</summary>
