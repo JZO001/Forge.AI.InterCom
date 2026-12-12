@@ -46,7 +46,8 @@ instructions. Read in this order:
    changes it) or on when a letter was noticed.
 3. **The publish time is stamped under the shared publish lock, right before the rename,** and a waiter reads the
    mailbox again under the lock before a negative decision (`NO-RECEIPT`, `NO-REPLY`). So every letter stamped before
-   a deadline is seen.
+   a deadline is seen. A letter stamped at the deadline itself is in time, so a negative decision waits until the
+   deadline has passed.
 4. **Publishing never overwrites:** a temporary name in `.intercom/`, then a rename without overwrite; the number is
    checked again, in either direction, right before the rename.
 5. **The protocol state is computed from the published letters** (`RequestState`, a pure function), never kept in a
