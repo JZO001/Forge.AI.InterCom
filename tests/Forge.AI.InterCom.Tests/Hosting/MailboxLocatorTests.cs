@@ -93,14 +93,52 @@ public sealed class MailboxLocatorTests : IDisposable
     }
 
     [Fact]
-    public void FromAWorktreeWithoutASolution_ShouldUseTheMainCheckoutsFolderName()
+    public void FromAWorktreeWithoutASolution_ShouldUseTheMainCheckoutsSolution()
     {
-        var (_, worktree) = Repository(worktreeHasSolution: false);
+        // A branch older than the solution file: it still shares the main checkout's mailbox.
+        var (main, worktree) = Repository(worktreeHasSolution: false);
+
+        var location = Resolve(worktree);
+
+        location.Path.ShouldBe(Resolve(main).Path);
+        location.Path.ShouldBe(Expected("Product"));
+        location.Source.ShouldBe("solution file");
+    }
+
+    [Fact]
+    public void FromAWorktreeWithARenamedSolution_ShouldStillUseTheMainCheckoutsSolution()
+    {
+        var (main, worktree) = Repository(worktreeHasSolution: false);
+        _temp.WriteFile("Repo-branch/Renamed.slnx", "<Solution />");
+
+        Resolve(worktree).Path.ShouldBe(Resolve(main).Path);
+        Resolve(worktree).Path.ShouldBe(Expected("Product"));
+    }
+
+    [Fact]
+    public void WhenOnlyTheWorktreeHasASolution_ShouldUseTheWorktreesSolution()
+    {
+        // The main checkout is on a branch older than the solution file.
+        var (main, worktree) = Repository();
+        File.Delete(Path.Combine(main, "Product.slnx"));
+
+        var location = Resolve(worktree);
+
+        location.Path.ShouldBe(Expected("Product"));
+        location.Source.ShouldBe("worktree's solution file");
+    }
+
+    [Fact]
+    public void WithoutAnySolution_ShouldUseTheMainCheckoutsFolderName()
+    {
+        var (main, worktree) = Repository(worktreeHasSolution: false);
+        File.Delete(Path.Combine(main, "Product.slnx"));
 
         var location = Resolve(worktree);
 
         location.Path.ShouldBe(Expected("Repo"));
         location.Source.ShouldBe("git main checkout");
+        Resolve(main).Path.ShouldBe(Expected("Repo"));
     }
 
     [Fact]

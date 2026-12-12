@@ -22,7 +22,7 @@ A .NET tool for letters between two AI agents in a shared mailbox: a requester (
 
 ## The mailbox
 
-`Documents\Forge.AI.InterCom\<name>`, where the name comes from the solution file at the repository's root (so the main checkout, every worktree and every subfolder share one mailbox), else from the main checkout's folder name, or from `mailboxName` in `forge-intercom.json`. `FORGE_INTERCOM_MAILBOX` sets a full path instead. A worktree of a bare repository or of a separate git folder has no main checkout that its files name: without a solution file at its root it needs `mailboxName`. Nothing is guessed: two sides must never look at two mailboxes, so a relative path in `mailboxRoot` or in the environment is an error, and so is an account without a Documents folder that sets no root.
+`Documents\Forge.AI.InterCom\<name>`, where the name comes from the solution file at the main checkout's root (so the main checkout, every worktree and every subfolder share one mailbox, even a worktree of a branch without the solution file or with a renamed one), else from the solution file at the worktree's root, else from the main checkout's folder name, or from `mailboxName` in `forge-intercom.json`. `FORGE_INTERCOM_MAILBOX` sets a full path instead. A worktree of a bare repository or of a separate git folder has no main checkout that its files name: without a solution file at its root it needs `mailboxName`. Nothing is guessed: two sides must never look at two mailboxes, so a relative path in `mailboxRoot` or in the environment is an error, and so is an account without a Documents folder that sets no root.
 
 ## The requester's commands
 

@@ -10,8 +10,9 @@ internal sealed record MailboxLocation(string Path, string? SettingsFile, string
 /// <item>the nearest <c>forge-intercom.json</c> upwards from the start folder, its <c>mailboxRoot</c> and
 /// <c>mailboxName</c>;</item>
 /// <item>the main checkout's <c>forge-intercom.json</c>, for a worktree of a branch older than the file;</item>
-/// <item>the solution file at the worktree's root, not the nearest one: a nested solution (e.g. a sample's) would give
-/// a second mailbox; without git, the nearest solution file upwards;</item>
+/// <item>the solution file at the main checkout's root, else at the worktree's root, never the nearest one: a nested
+/// solution (e.g. a sample's) would give a second mailbox, and so would a worktree's own solution while the main
+/// checkout has one; without git, the nearest solution file upwards;</item>
 /// <item>the main checkout's folder name.</item>
 /// </list>
 /// Nothing found is an error: two sides must never look at two mailboxes.
@@ -66,7 +67,8 @@ internal static class MailboxLocator
         return new MailboxLocation(Path.Combine(root, CheckName(derived)), settingsFile, source);
     }
 
-    /// <summary>The mailbox's name without a settings file: the root solution's, else the main checkout's.</summary>
+    /// <summary>The mailbox's name without a settings file: the main checkout's root solution, else the worktree's,
+    /// else the main checkout's folder name.</summary>
     public static (string Name, string Source) DeriveName(string startDirectory)
     {
         var git = GitLayout.Find(startDirectory);
@@ -84,11 +86,17 @@ internal static class MailboxLocator
             throw NotFound(startDirectory);
         }
 
+        // The main checkout's solution first (Zoltán, 2026-12-12): every worktree follows it, so a worktree of a branch
+        // without the solution file, or with a renamed one, still shares the main checkout's mailbox.
         var mainName = git.MainCheckout is null ? null : Path.GetFileName(git.MainCheckout);
-        var solution = SolutionName(git.TopLevel, mainName);
-        if (solution is not null)
+        if (git.MainCheckout is not null && SolutionName(git.MainCheckout, mainName) is { } mainSolution)
         {
-            return (solution, "solution file");
+            return (mainSolution, "solution file");
+        }
+
+        if (git.TopLevel != git.MainCheckout && SolutionName(git.TopLevel, mainName) is { } worktreeSolution)
+        {
+            return (worktreeSolution, "worktree's solution file");
         }
 
         return mainName is not null
