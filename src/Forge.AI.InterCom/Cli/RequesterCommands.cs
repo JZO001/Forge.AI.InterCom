@@ -81,13 +81,15 @@ internal static class RequesterCommands
 
         var atStart = letters.Select(letter => letter.FileName).ToHashSet(StringComparer.Ordinal);
         var reported = new HashSet<string>(StringComparer.Ordinal);
+        var time = session.Context.Time;
+        DateTimeOffset? unreadableSince = null;
         session.Line($"WAITING {requestName}");
         while (true)
         {
             var state = RequestState.Evaluate(request, letters, session.Times);
             Report(session, state, letters, atStart, reported);
-            var decision = state.Decide(session.Context.Time.GetUtcNow());
-            if (decision is WaitDecision.NoReceipt or WaitDecision.NoReply && letters.All(letter => !letter.Unreadable))
+            var decision = state.Decide(time.GetUtcNow());
+            if (decision is WaitDecision.NoReceipt or WaitDecision.NoReply)
             {
                 using (await mailbox.LockAsync(cancellationToken).ConfigureAwait(false))
                 {
@@ -96,10 +98,10 @@ internal static class RequesterCommands
 
                 state = RequestState.Evaluate(request, letters, session.Times);
                 Report(session, state, letters, atStart, reported);
-                decision = state.Decide(session.Context.Time.GetUtcNow());
-                if (letters.Any(letter => letter.Unreadable))
+                decision = state.Decide(time.GetUtcNow());
+                if (decision != WaitDecision.Reply && Unreadable(letters, ref unreadableSince))
                 {
-                    decision = decision == WaitDecision.Reply ? decision : WaitDecision.Pending;
+                    decision = WaitDecision.Pending;
                 }
             }
             else if (decision != WaitDecision.Reply)
@@ -121,8 +123,30 @@ internal static class RequesterCommands
                     return ExitCodes.Done;
             }
 
-            await Task.Delay(session.Settings.Poll, session.Context.Time, cancellationToken).ConfigureAwait(false);
+            await Task.Delay(session.Settings.Poll, time, cancellationToken).ConfigureAwait(false);
             letters = mailbox.ReadLetters();
+        }
+
+        // A letter that cannot be read may be the answer: no negative decision while one is there, but not forever.
+        bool Unreadable(IReadOnlyList<Letter> current, ref DateTimeOffset? since)
+        {
+            var stuck = current.FirstOrDefault(letter => letter.Unreadable);
+            if (stuck is null)
+            {
+                since = null;
+                return false;
+            }
+
+            var now = time.GetUtcNow();
+            since ??= now;
+            if (now - since.Value >= session.Settings.Stuck)
+            {
+                throw InterComException.Unusable("MAILBOX-ERROR",
+                    $"{stuck.Path} could not be read for {Output.Seconds(session.Settings.StuckSeconds)} s, " +
+                    "so no decision is safe.");
+            }
+
+            return true;
         }
     }
 
@@ -176,8 +200,9 @@ internal static class RequesterCommands
         arguments.Done(0, 0, "watch [--minutes N] [--once] [--after N] [--replace]");
         session.CheckMailbox();
         var time = session.Context.Time;
+        // The take-over waits by the wall clock: it is an operational timeout, not a protocol time.
         var (outcome, slot, other) = await WatcherSlot.ClaimAsync(session.Mailbox.ParticipantFolder(session.Me.Id),
-            replace, session.Settings.Replace, time, cancellationToken).ConfigureAwait(false);
+            replace, session.Settings.Replace, TimeProvider.System, cancellationToken).ConfigureAwait(false);
         if (outcome == ClaimOutcome.Running)
         {
             session.Line($"RUNNING {other!.Describe()}");
@@ -188,7 +213,7 @@ internal static class RequesterCommands
         {
             session.Line(other is null
                 ? "BUSY the watch lock is held, and its holder does not say who it is"
-                : $"BUSY {other.Describe()}: it did not let go in {session.Settings.ReplaceSeconds} s");
+                : $"BUSY {other.Describe()}: it did not let go in {Output.Seconds(session.Settings.ReplaceSeconds)} s");
             return ExitCodes.Unusable;
         }
 
@@ -201,6 +226,7 @@ internal static class RequesterCommands
             var reported = new HashSet<string>(StringComparer.Ordinal);
             var settling = new Dictionary<string, (long Size, DateTime Written, DateTimeOffset Since)>(
                 StringComparer.Ordinal);
+            var unreadable = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
             while (true)
             {
                 if (slot.StopRequested())
@@ -210,7 +236,9 @@ internal static class RequesterCommands
                 }
 
                 var now = time.GetUtcNow();
-                foreach (var letter in session.Mailbox.ReadLetters().Where(letter => session.IsReadable(letter) &&
+                var letters = session.Mailbox.ReadLetters();
+                ReportUnreadable(session, letters, now, after, unreadable);
+                foreach (var letter in letters.Where(letter => session.IsReadable(letter) &&
                              letter.Name.Number > after && !read.Contains(letter.FileName) &&
                              !reported.Contains(letter.FileName)))
                 {
@@ -311,6 +339,29 @@ internal static class RequesterCommands
         var number = letters.Select(letter => letter.Name.Number).DefaultIfEmpty(0).Max() + 1;
         session.Line(new LetterName(number, session.Me.Id, session.Other.Id).FileName);
         return ExitCodes.Done;
+    }
+
+    /// <summary>
+    /// A letter from the other side that cannot be read is reported once, as UNREADABLE, after <c>stuckSeconds</c>; it
+    /// comes as NEW once it can be read.
+    /// </summary>
+    private static void ReportUnreadable(Session session, IReadOnlyList<Letter> letters, DateTimeOffset now, int after,
+        Dictionary<string, DateTimeOffset> unreadable)
+    {
+        foreach (var letter in letters.Where(letter => letter.Unreadable && letter.Name.Number > after &&
+                     letter.Name.From == session.Other.Id && letter.Name.To == session.Me.Id))
+        {
+            if (!unreadable.TryGetValue(letter.FileName, out var since))
+            {
+                unreadable[letter.FileName] = now;
+            }
+            else if (since != DateTimeOffset.MaxValue && now - since >= session.Settings.Stuck)
+            {
+                unreadable[letter.FileName] = DateTimeOffset.MaxValue;
+                session.Line($"UNREADABLE {letter.FileName}: it could not be read for " +
+                    $"{Output.Seconds(session.Settings.StuckSeconds)} s");
+            }
+        }
     }
 
     private static bool Settled(Letter letter, DateTimeOffset now, TimeSpan settle,

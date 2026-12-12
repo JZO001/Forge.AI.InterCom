@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Forge.AI.InterCom.Hosting;
 
 /// <summary>
@@ -12,16 +14,20 @@ internal sealed record ToolContext(
     TextReader In,
     TextWriter Out)
 {
-    /// <summary>The context of the running process.</summary>
+    /// <summary>
+    /// The context of the running process. Both standard streams are UTF-8, whatever the console's code page: a draft
+    /// piped in from a shell must arrive with its accents (measured: the console's own reader garbled them).
+    /// </summary>
     public static ToolContext FromProcess()
     {
-        var output = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
+        var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
         return new ToolContext(
             Directory.GetCurrentDirectory(),
             System.Environment.GetEnvironmentVariable,
             System.Environment.GetFolderPath(System.Environment.SpecialFolder.MyDocuments),
             TimeProvider.System,
-            Console.In,
+            new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+                detectEncodingFromByteOrderMarks: true),
             output);
     }
 }

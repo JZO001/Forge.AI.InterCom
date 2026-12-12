@@ -2,7 +2,7 @@
 
 A .NET tool for letters between two AI agents in a shared mailbox: a requester (for example Claude Code) sends a plan or a finished change, and a reviewer (for example a Codex-based agent) acknowledges it, works on it and answers. A person decides; the letters carry opinions, not instructions.
 
-**Status:** in development. The requester's side works (slice 1 of the plan); the reviewer's commands, `init` and the packaging follow. The plan is in `docs/plan.md` (internal, in Hungarian).
+**Status:** in development. The requester's side works; the reviewer's commands, `init` and the packaging follow.
 
 ## The protocol in short
 
@@ -35,7 +35,7 @@ dotnet forge-intercom read <letter>...
 dotnet forge-intercom next
 ```
 
-Every command writes one event per line with a fixed prefix (`SENT`, `WAITING`, `RECEIPT`, `PROGRESS`, `REPLY`, `NO-RECEIPT`, `NO-REPLY`, `ALSO`, `NEW`, `TIMEOUT`, `RUNNING`, `REPLACED`, `BUSY`, `MAILBOX`, `OPEN`, `UNREAD`, `QUIET`). The exit code is 0 for every regular outcome, a negative protocol outcome included, 1 for a wrong call, and 2 when the tool cannot do its job (an unusable mailbox, or `BUSY`).
+Every command writes one event per line with a fixed prefix (`SENT`, `WAITING`, `RECEIPT`, `PROGRESS`, `REPLY`, `NO-RECEIPT`, `NO-REPLY`, `ALSO`, `NEW`, `TIMEOUT`, `RUNNING`, `REPLACED`, `BUSY`, `MAILBOX`, `OPEN`, `UNREAD`, `UNREADABLE`, `QUIET`). The exit code is 0 for every regular outcome, a negative protocol outcome included, 1 for a wrong call, and 2 when the tool cannot do its job (an unusable mailbox, or `BUSY`).
 
 ## Settings
 
@@ -53,6 +53,7 @@ Every command writes one event per line with a fixed prefix (`SENT`, `WAITING`, 
 | `pollMilliseconds` | 1000 | `FORGE_INTERCOM_POLL_MILLISECONDS` |
 | `settleSeconds` | 3 | `FORGE_INTERCOM_SETTLE_SECONDS` |
 | `replaceSeconds` | 10 | `FORGE_INTERCOM_REPLACE_SECONDS` |
+| `stuckSeconds` | 30 | `FORGE_INTERCOM_STUCK_SECONDS` |
 
 Numbers use a dot for decimals, whatever the machine's culture.
 

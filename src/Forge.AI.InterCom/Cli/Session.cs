@@ -12,7 +12,7 @@ internal sealed class Session
         Settings = settings;
         Location = location;
         Me = me;
-        Mailbox = new Mailbox(location.Path, context.Time);
+        Mailbox = new Mailbox(location.Path, context.Time, settings.Stuck);
     }
 
     public ToolContext Context { get; }

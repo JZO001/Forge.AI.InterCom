@@ -38,6 +38,10 @@ internal sealed record Settings
 
     public double ReplaceSeconds { get; init; } = 10;
 
+    /// <summary>How long the tool waits for a stuck mailbox (a publish lock that stays taken, a letter that cannot be
+    /// read) before it reports it unusable.</summary>
+    public double StuckSeconds { get; init; } = 30;
+
     public ProtocolTimes Times => new(
         TimeSpan.FromSeconds(ReceiptSeconds), TimeSpan.FromMinutes(ReplyMinutes),
         TimeSpan.FromSeconds(ProgressLeadSeconds));
@@ -47,6 +51,8 @@ internal sealed record Settings
     public TimeSpan Settle => TimeSpan.FromSeconds(SettleSeconds);
 
     public TimeSpan Replace => TimeSpan.FromSeconds(ReplaceSeconds);
+
+    public TimeSpan Stuck => TimeSpan.FromSeconds(StuckSeconds);
 
     /// <summary>Reads the settings file (if any), then the environment, and checks the result.</summary>
     public static Settings Load(string? file, Func<string, string?> environment)
@@ -69,6 +75,7 @@ internal sealed record Settings
             PollMilliseconds = (int)Number(environment, "FORGE_INTERCOM_POLL_MILLISECONDS", settings.PollMilliseconds),
             SettleSeconds = Number(environment, "FORGE_INTERCOM_SETTLE_SECONDS", settings.SettleSeconds),
             ReplaceSeconds = Number(environment, "FORGE_INTERCOM_REPLACE_SECONDS", settings.ReplaceSeconds),
+            StuckSeconds = Number(environment, "FORGE_INTERCOM_STUCK_SECONDS", settings.StuckSeconds),
         };
         settings.Validate();
         return settings;
@@ -92,11 +99,11 @@ internal sealed record Settings
         }
 
         if (ReceiptSeconds <= 0 || ReplyMinutes <= 0 || ProgressLeadSeconds < 0 || PollMilliseconds < 1 ||
-            SettleSeconds < 0 || ReplaceSeconds <= 0)
+            SettleSeconds < 0 || ReplaceSeconds <= 0 || StuckSeconds <= 0)
         {
             throw InterComException.WrongCall(
-                "A time setting is out of range: receiptSeconds, replyMinutes, pollMilliseconds and replaceSeconds " +
-                "must be positive, progressLeadSeconds and settleSeconds must not be negative.");
+                "A time setting is out of range: receiptSeconds, replyMinutes, pollMilliseconds, replaceSeconds and " +
+                "stuckSeconds must be positive, progressLeadSeconds and settleSeconds must not be negative.");
         }
 
         if (TimeSpan.FromSeconds(ProgressLeadSeconds) >= TimeSpan.FromMinutes(ReplyMinutes))
@@ -137,6 +144,7 @@ internal sealed record Settings
             PollMilliseconds = content.PollMilliseconds ?? defaults.PollMilliseconds,
             SettleSeconds = content.SettleSeconds ?? defaults.SettleSeconds,
             ReplaceSeconds = content.ReplaceSeconds ?? defaults.ReplaceSeconds,
+            StuckSeconds = content.StuckSeconds ?? defaults.StuckSeconds,
         };
     }
 
@@ -172,5 +180,6 @@ internal sealed record Settings
         double? ProgressLeadSeconds,
         int? PollMilliseconds,
         double? SettleSeconds,
-        double? ReplaceSeconds);
+        double? ReplaceSeconds,
+        double? StuckSeconds);
 }

@@ -48,12 +48,21 @@ internal sealed class TempFolder : IDisposable
     }
 }
 
-/// <summary>A clock that stands still unless a test moves it; for the pure protocol functions and the stamps.</summary>
+/// <summary>
+/// A clock that stands still unless a test moves it, read safely from the tool's thread. Only "now" is manual: delays
+/// still run by the wall clock, so the tool polls as usual, and every protocol decision follows the test's clock.
+/// </summary>
 internal sealed class ManualClock : TimeProvider
 {
+    private long _ticks;
+
     public ManualClock(DateTimeOffset now) => Now = now;
 
-    public DateTimeOffset Now { get; set; }
+    public DateTimeOffset Now
+    {
+        get => new(Interlocked.Read(ref _ticks), TimeSpan.Zero);
+        set => Interlocked.Exchange(ref _ticks, value.UtcTicks);
+    }
 
     public override DateTimeOffset GetUtcNow() => Now;
 }

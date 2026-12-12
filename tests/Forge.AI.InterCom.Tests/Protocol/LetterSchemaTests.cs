@@ -6,7 +6,7 @@ namespace Forge.AI.InterCom.Tests.Protocol;
 public class LetterSchemaTests
 {
     [Theory]
-    [InlineData("01_claude_to_aurora.md", 1, "claude", "aurora")]
+    [InlineData("01_alpha_to_beta.md", 1, "alpha", "beta")]
     [InlineData("100_requester_to_reviewer.md", 100, "requester", "reviewer")]
     [InlineData("07_code-bot_to_r2.md", 7, "code-bot", "r2")]
     public void LetterName_Parse_ShouldReadNumberAndParticipants(string fileName, int number, string from, string to)
@@ -19,15 +19,15 @@ public class LetterSchemaTests
 
     [Theory]
     [InlineData("README.md")]
-    [InlineData("1_claude_to_aurora.md")]
-    [InlineData("01_Claude_to_aurora.md")]
-    [InlineData("01_claude_aurora.md")]
-    [InlineData("01_claude_to_aurora.txt")]
-    [InlineData("01_cla_ude_to_aurora.md")]
-    [InlineData("1234567890_claude_to_aurora.md")]
-    [InlineData("00_claude_to_aurora.md")]
-    [InlineData("001_claude_to_aurora.md")]
-    [InlineData("0100_claude_to_aurora.md")]
+    [InlineData("1_alpha_to_beta.md")]
+    [InlineData("01_Alpha_to_beta.md")]
+    [InlineData("01_alpha_beta.md")]
+    [InlineData("01_alpha_to_beta.txt")]
+    [InlineData("01_cla_ude_to_beta.md")]
+    [InlineData("1234567890_alpha_to_beta.md")]
+    [InlineData("00_alpha_to_beta.md")]
+    [InlineData("001_alpha_to_beta.md")]
+    [InlineData("0100_alpha_to_beta.md")]
     public void LetterName_Parse_WhenTheFileIsNotALetter_ShouldGiveNull(string fileName) =>
         LetterName.Parse(fileName).ShouldBeNull();
 
@@ -41,7 +41,7 @@ public class LetterSchemaTests
     [Fact]
     public void LetterHeader_ShouldFormatAndParseEveryKind()
     {
-        var request = new LetterName(1, "claude", "aurora");
+        var request = new LetterName(1, "alpha", "beta");
         var sent = new DateTimeOffset(2026, 12, 12, 10, 0, 24, TimeSpan.Zero).AddTicks(4_076_526);
         var headers = new[]
         {
@@ -54,9 +54,9 @@ public class LetterSchemaTests
         headers.Select(header => header.Format()).ShouldBe(
         [
             "<!-- forge-intercom: request sent=2026-12-12T10:00:24.4076526Z -->",
-            "<!-- forge-intercom: receipt 01_claude_to_aurora.md sent=2026-12-12T10:00:24.4076526Z -->",
-            "<!-- forge-intercom: progress:3 01_claude_to_aurora.md sent=2026-12-12T10:00:24.4076526Z -->",
-            "<!-- forge-intercom: reply 01_claude_to_aurora.md sent=2026-12-12T10:00:24.4076526Z -->",
+            "<!-- forge-intercom: receipt 01_alpha_to_beta.md sent=2026-12-12T10:00:24.4076526Z -->",
+            "<!-- forge-intercom: progress:3 01_alpha_to_beta.md sent=2026-12-12T10:00:24.4076526Z -->",
+            "<!-- forge-intercom: reply 01_alpha_to_beta.md sent=2026-12-12T10:00:24.4076526Z -->",
         ]);
         headers.Select(header => LetterHeader.Parse(header.Format())).ShouldBe(headers);
     }
@@ -100,7 +100,7 @@ public class LetterSchemaTests
     [Theory]
     [InlineData(null)]
     [InlineData("# A heading")]
-    [InlineData("<!-- In-Reply-To: 01_claude_to_aurora.md -->")]
+    [InlineData("<!-- In-Reply-To: 01_alpha_to_beta.md -->")]
     [InlineData("<!-- forge-intercom: request 01_a_to_b.md sent=2026-12-12T10:00:00.0000000Z -->")]
     [InlineData("<!-- forge-intercom: receipt sent=2026-12-12T10:00:00.0000000Z -->")]
     [InlineData("<!-- forge-intercom: progress:0 01_a_to_b.md sent=2026-12-12T10:00:00.0000000Z -->")]

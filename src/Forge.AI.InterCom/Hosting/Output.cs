@@ -12,6 +12,9 @@ internal static class Output
     public static string Time(DateTimeOffset moment) =>
         moment.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
+    /// <summary>A number of seconds as the output writes it: invariant, at most one decimal.</summary>
+    public static string Seconds(double seconds) => seconds.ToString("0.#", CultureInfo.InvariantCulture);
+
     public static void Line(TextWriter writer, string line)
     {
         writer.WriteLine(line);

@@ -73,7 +73,7 @@ public sealed class SettingsTests : IDisposable
     }
 
     [Theory]
-    [InlineData("FORGE_INTERCOM_REQUESTER_ID", "Claude")]
+    [InlineData("FORGE_INTERCOM_REQUESTER_ID", "Alpha")]
     [InlineData("FORGE_INTERCOM_REQUESTER_ID", "a_b")]
     [InlineData("FORGE_INTERCOM_REQUESTER_ID", "reviewer")]
     [InlineData("FORGE_INTERCOM_RECEIPT_SECONDS", "0")]

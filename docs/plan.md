@@ -122,7 +122,7 @@ A fő checkoutból, egy munkafából és a `POC/`-ból indítva ugyanaz a postal
 **A kérő parancsai:**
 
 - `send <vázlat> [--wait]`: a vázlatot (fájl vagy `-` a standard bemenetről) a zár alatt a következő sorszámmal közzéteszi, a fejléccel; kiírja: `SENT <fájl>`. A `--wait`-tel utána úgy folytatja, mint a `wait`.
-- `wait <levél>`: kiírja a `RECEIPT <fájl>` és a `PROGRESS <fájl> until <idő>` sorokat, majd egy záró sort: `REPLY <fájl>`, `NO-RECEIPT` vagy `NO-REPLY`. A záró sor előtt `ALSO <fájl>` jelzi a közben érkezett, más kérésre szóló választ.
+- `wait <levél>`: induláskor `WAITING <levél>` sort ír, utána kiírja a `RECEIPT <fájl>` és a `PROGRESS <fájl> until <idő>` sorokat, majd egy záró sort: `REPLY <fájl>`, `NO-RECEIPT` vagy `NO-REPLY`. A záró sor előtt `ALSO <fájl>` jelzi a közben érkezett, más kérésre szóló választ. Amíg egy levél nem olvasható (az lehet a válasz), negatív döntést nem hoz, de `stuckSeconds` után `MAILBOX-ERROR` sorral, 2-es kóddal kilép; a `watch` az ilyen levelet egyszer jelzi (`UNREADABLE`).
 - `watch [--minutes N] [--once] [--after N] [--replace]`: az átnéző új leveleit jelzi (`NEW <fájl>`, a jelölés nélkülieket is), a vezérlőleveleket (nyugta, státusz) nem. A `--minutes` folyamatos figyelés a Claude Code Monitorja alá, a végén `TIMEOUT` sorral, így egy gazdátlanul maradt figyelő is legfeljebb ennyi idő után kilép; a `--once` az első levélnél kilép (a háttérfuttatás stílusa).
 - `status`: fut-e figyelő; az olvasatlan levelek; a válasz nélküli kérések az állapotukkal (nyugta nélkül, nyugtázva, hosszabbítva, nyugta vagy válasz késve) és a határidejükkel; a jelölés nélküli levelek; `QUIET`, ha két kérés határideje válasz nélkül lejárt.
 - `read <levél>…`: olvasottnak jelöl. `next`: a következő szabad fájlnév.
@@ -158,6 +158,7 @@ A solution gyökerében egy `forge-intercom.json`; minden értéknek van kódbel
 | `pollMilliseconds` | 1000 | a figyelők vizsgálati gyakorisága |
 | `settleSeconds` | 3 | csak a jelölés nélküli, kézzel a mappába tett fájlra: ennyi ideig nem változó fájl számít késznek; az eszköz levele az átnevezéssel egyben jelenik meg |
 | `replaceSeconds` | 10 | a `--replace` ennyit vár a régi figyelő kilépésére |
+| `stuckSeconds` | 30 | ennyi után számít a postaláda beragadtnak: a közzétételi zár ennyi ideig foglalt, vagy egy levél ennyi ideig olvashatatlan (az 1. szeletben került be) |
 
 Környezeti változók (`FORGE_INTERCOM_*`) mindegyiket felülírják; a tesztek és egy homokozóban futó oldal ezt használja.
 

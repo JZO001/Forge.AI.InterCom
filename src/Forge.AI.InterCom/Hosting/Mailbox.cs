@@ -15,11 +15,16 @@ internal sealed class Mailbox
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly TimeProvider _time;
+    private readonly TimeSpan _stuck;
 
-    public Mailbox(string path, TimeProvider time)
+    /// <param name="path">The mailbox folder.</param>
+    /// <param name="time">The clock that stamps the publish times.</param>
+    /// <param name="stuck">How long the publish lock may stay taken before the mailbox counts as unusable.</param>
+    public Mailbox(string path, TimeProvider time, TimeSpan? stuck = null)
     {
         Path = path;
         _time = time;
+        _stuck = stuck ?? TimeSpan.FromSeconds(30);
     }
 
     public string Path { get; }
@@ -73,14 +78,16 @@ internal sealed class Mailbox
             .ToList();
     }
 
-    /// <summary>Takes the shared publish lock; a mailbox locked for 30 seconds is reported as unusable.</summary>
+    /// <summary>Takes the shared publish lock; a lock that stays taken for <c>stuckSeconds</c> makes the mailbox
+    /// unusable.</summary>
     public async Task<FileLock> LockAsync(CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(StateFolder);
         var path = System.IO.Path.Combine(StateFolder, "publish.lock");
-        return await FileLock.AcquireAsync(path, TimeSpan.FromSeconds(30), _time, cancellationToken)
+        return await FileLock.AcquireAsync(path, _stuck, TimeProvider.System, cancellationToken)
                 .ConfigureAwait(false) ??
-            throw InterComException.Unusable("MAILBOX-ERROR", $"{path}: the publish lock stayed taken for 30 s.");
+            throw InterComException.Unusable("MAILBOX-ERROR",
+                $"{path}: the publish lock stayed taken for {Output.Seconds(_stuck.TotalSeconds)} s.");
     }
 
     /// <summary>
