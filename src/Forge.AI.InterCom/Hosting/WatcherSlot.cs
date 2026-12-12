@@ -51,15 +51,17 @@ internal enum ClaimOutcome
 /// <summary>
 /// One watcher per role (plan, chapter 6). The watcher holds the role's <c>watch.lock</c> with an exclusive handle,
 /// which the operating system releases when the process dies, and writes its instance id to <c>watch.instance</c>.
-/// <c>--replace</c> is the only way to take over: it asks the running instance, by its id, to go (<c>watch.stop</c>),
-/// and waits for the lock. A watcher goes only when a stop request names its own instance; the clock and the process
-/// id are diagnostics. No process is ever stopped by its id.
+/// <c>--replace</c> is the only way to take over: it asks the running instance, by its id, to go, and waits for the
+/// lock. Every stop request is a file of its own, <c>watch.stop.&lt;target instance&gt;.&lt;request&gt;</c>, so a replacer
+/// withdraws only its own and never another's (Aurora, letter 76: with one shared file, a replacer could delete the
+/// request another had just written). A watcher goes only when a stop request names its own instance; the clock and
+/// the process id are diagnostics. No process is ever stopped by its id.
 /// </summary>
 internal sealed class WatcherSlot : IDisposable
 {
     private const string LockFile = "watch.lock";
     private const string InstanceFile = "watch.instance";
-    private const string StopFile = "watch.stop";
+    private const string StopPrefix = "watch.stop.";
 
     /// <summary>
     /// How long a held lock may be someone else's moment: the status command's look, a virus scanner or a sync client
@@ -85,7 +87,9 @@ internal sealed class WatcherSlot : IDisposable
     /// <summary>Claims the role's slot, or tells who holds it.</summary>
     /// <param name="folder">The role's own state folder in the mailbox.</param>
     /// <param name="replace">Ask the running watcher to go, and take its place.</param>
-    /// <param name="replaceWait">How long to wait for the running watcher to go.</param>
+    /// <param name="replaceWait">How long to wait for the running watcher to go; then one moment (1 s) more, should it
+    /// have read the request just before it was withdrawn. Writing the request may take up to <paramref name="stuck"/>
+    /// on top, while another handle holds the file.</param>
     /// <param name="stuck">How long a file of the slot may stay blocked before the mailbox counts as unusable.</param>
     /// <param name="time">The wall clock: every wait here is operational, not a protocol time.</param>
     /// <param name="cancellationToken">Stops the waiting.</param>
@@ -108,7 +112,8 @@ internal sealed class WatcherSlot : IDisposable
             if (running is not null)
             {
                 request = Guid.NewGuid().ToString("N");
-                await WriteAtomicallyAsync(Path.Combine(folder, StopFile), string.Create(CultureInfo.InvariantCulture,
+                await WriteAtomicallyAsync(StopFile(folder, running.Id, request), string.Create(
+                        CultureInfo.InvariantCulture,
                         $"target={running.Id} request={request} sent={time.GetUtcNow().UtcDateTime:O}"), stuck,
                     cancellationToken).ConfigureAwait(false);
             }
@@ -124,7 +129,7 @@ internal sealed class WatcherSlot : IDisposable
                 // watcher with nobody to take its place.
                 if (request is not null)
                 {
-                    RemoveStopRequest(folder, request);
+                    TryDelete(StopFile(folder, running!.Id, request));
                 }
             }
 
@@ -149,6 +154,14 @@ internal sealed class WatcherSlot : IDisposable
                 time.GetUtcNow());
             await WriteAtomicallyAsync(Path.Combine(folder, InstanceFile), instance.Format(), stuck, cancellationToken)
                 .ConfigureAwait(false);
+
+            // Every request left now names an instance that no longer holds the slot: a replacer killed before it
+            // withdrew its own, or one still waiting for a watcher that has gone. Neither can stop anybody.
+            foreach (var leftover in StopRequests(folder, "*"))
+            {
+                TryDelete(leftover);
+            }
+
             return (ClaimOutcome.Claimed, new WatcherSlot(held, folder, instance), null);
         }
         catch
@@ -163,11 +176,16 @@ internal sealed class WatcherSlot : IDisposable
         FileLock.IsHeld(Path.Combine(folder, LockFile)) ? ReadInstance(folder) : null;
 
     /// <summary>Whether a stop request names this instance.</summary>
-    public bool StopRequested()
-    {
-        var fields = WatcherInstance.Fields(ReadText(Path.Combine(_folder, StopFile)));
-        return fields.TryGetValue("target", out var target) && target == Instance.Id;
-    }
+    public bool StopRequested() => StopRequests(_folder, Instance.Id).Any();
+
+    /// <summary>The stop requests for the given target instance (or <c>*</c> for any), the ones being written left
+    /// out.</summary>
+    private static IEnumerable<string> StopRequests(string folder, string target) =>
+        Directory.EnumerateFiles(folder, $"{StopPrefix}{target}.*")
+            .Where(file => !file.EndsWith(".tmp", StringComparison.Ordinal));
+
+    private static string StopFile(string folder, string target, string request) =>
+        Path.Combine(folder, $"{StopPrefix}{target}.{request}");
 
     public void Dispose()
     {
@@ -200,16 +218,6 @@ internal sealed class WatcherSlot : IDisposable
 
     private static WatcherInstance? ReadInstance(string folder) =>
         WatcherInstance.Parse(ReadText(Path.Combine(folder, InstanceFile)));
-
-    private static void RemoveStopRequest(string folder, string request)
-    {
-        var path = Path.Combine(folder, StopFile);
-        var fields = WatcherInstance.Fields(ReadText(path));
-        if (fields.TryGetValue("request", out var written) && written == request)
-        {
-            TryDelete(path);
-        }
-    }
 
     /// <summary>A small file's text, read without blocking its writer; null when it is not there or not readable
     /// now.</summary>

@@ -18,7 +18,8 @@ public sealed class WatcherSlotTests : IDisposable
         WatcherSlot.ClaimAsync(_folder, replace, wait ?? Short, TimeSpan.FromSeconds(10), TimeProvider.System,
             CancellationToken.None);
 
-    private string StopFile => Path.Combine(_folder, "watch.stop");
+    /// <summary>The stop requests in the slot's folder, one file each.</summary>
+    private IEnumerable<string> StopRequests => Directory.EnumerateFiles(_folder, "watch.stop.*");
 
     private string InstanceFile => Path.Combine(_folder, "watch.instance");
 
@@ -107,7 +108,7 @@ public sealed class WatcherSlotTests : IDisposable
             await cancel.CancelAsync();
             await Should.ThrowAsync<OperationCanceledException>(() => replacing);
 
-            File.Exists(StopFile).ShouldBeFalse();
+            StopRequests.ShouldBeEmpty();
             running.StopRequested().ShouldBeFalse();
         }
     }
@@ -179,7 +180,7 @@ public sealed class WatcherSlotTests : IDisposable
             outcome.ShouldBe(ClaimOutcome.Claimed);
             second!.Instance.Id.ShouldNotBe(first.Instance.Id);
             second.StopRequested().ShouldBeFalse();
-            File.Exists(StopFile).ShouldBeFalse();
+            StopRequests.ShouldBeEmpty();
         }
     }
 
@@ -194,7 +195,7 @@ public sealed class WatcherSlotTests : IDisposable
             outcome.ShouldBe(ClaimOutcome.Busy);
             slot.ShouldBeNull();
             other!.Id.ShouldBe(first!.Instance.Id);
-            File.Exists(StopFile).ShouldBeFalse();
+            StopRequests.ShouldBeEmpty();
         }
     }
 
@@ -224,13 +225,50 @@ public sealed class WatcherSlotTests : IDisposable
         var (_, a, _) = await Claim(replace: false);
         var aId = a!.Instance.Id;
         a.Dispose();
-        File.WriteAllText(StopFile, $"target={aId} request=interrupted sent=2026-12-12T10:00:00.0000000Z");
+        File.WriteAllText(Path.Combine(_folder, $"watch.stop.{aId}.interrupted"),
+            $"target={aId} request=interrupted sent=2026-12-12T10:00:00.0000000Z");
 
         var (outcome, c, _) = await Claim(replace: false);
         using (c)
         {
             outcome.ShouldBe(ClaimOutcome.Claimed);
             c!.StopRequested().ShouldBeFalse();
+            StopRequests.ShouldBeEmpty("a request for an instance that no longer holds the slot is removed");
+
+            // One that comes while C runs, from a replacer still aiming at A, does not stop C either.
+            File.WriteAllText(Path.Combine(_folder, $"watch.stop.{aId}.late"), $"target={aId} request=late");
+            c.StopRequested().ShouldBeFalse();
+        }
+    }
+
+    [Fact]
+    public async Task AReplacerWithdrawingItsRequest_ShouldLeaveAnothersRequestInPlace()
+    {
+        // Aurora, letter 76: B and C both ask A to go; B gives up and withdraws its request; C's must stay, or A,
+        // looking between two polls, would see none.
+        var (_, a, _) = await Claim(replace: false);
+        // Each replacer first gives the lock a moment (1 s): B waits long enough for C's request to come.
+        var b = WatcherSlot.ClaimAsync(_folder, replace: true, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(10),
+            TimeProvider.System, CancellationToken.None);
+        await Until(a!.StopRequested);
+        var c = WatcherSlot.ClaimAsync(_folder, replace: true, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10),
+            TimeProvider.System, CancellationToken.None);
+        for (var attempt = 0; attempt < 500 && StopRequests.Count() < 2; attempt++)
+        {
+            await Task.Delay(10);
+        }
+
+        StopRequests.Count().ShouldBe(2);
+
+        (await b).Outcome.ShouldBe(ClaimOutcome.Busy);
+
+        a.StopRequested().ShouldBeTrue();
+        a.Dispose();
+        var (outcome, slot, _) = await c;
+        using (slot)
+        {
+            outcome.ShouldBe(ClaimOutcome.Claimed);
+            StopRequests.ShouldBeEmpty();
         }
     }
 

@@ -51,6 +51,8 @@ Every command writes one event per line, at once, with a fixed upper-case prefix
 
 A later letter of the reviewer that cannot be read this moment may be a request's answer: `wait` makes no negative decision while one is there (and gives up with `MAILBOX-ERROR` after `stuckSeconds`; an outgoing letter or one of another pair does not hold it), `status` names it as `unreadable=` and leaves that request out of `QUIET`, and `watch` holds the request's `LATE-RECEIPT` back.
 
+One watcher runs per role. `--replace` asks the running one, by its instance id, to go, in a request file of its own, and waits up to `replaceSeconds` for it to let go, then one moment (1 s) more; writing the request may take up to `stuckSeconds` while another handle holds the file. `RUNNING` and `WATCH running` show the instance file as it is that moment (in the short window while a new watcher writes its own, the previous one's): run `status` again to check.
+
 No wait is without an end: `wait` ends with `ERROR` when its next decision is more than 7 days away, which only a hand-written header with a far-off time can cause.
 
 A letter published at a deadline itself is in time: `wait` decides `NO-RECEIPT` or `NO-REPLY`, and `status` says `expired`, only once the deadline has passed.
