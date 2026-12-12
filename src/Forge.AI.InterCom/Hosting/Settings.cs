@@ -47,6 +47,13 @@ internal sealed record Settings
     /// read) before it reports it unusable.</summary>
     public double StuckSeconds { get; init; } = 30;
 
+    /// <summary>The highest progress budget the settings may name: far beyond any use.</summary>
+    public const int MaxProgressLimit = 1000;
+
+    /// <summary>How many progress letters the reviewer's inbox sends on its own for a request, after the receipt or
+    /// the last renewal (plan, chapter 17.8); 0 sends none.</summary>
+    public int ProgressLimit { get; init; } = 3;
+
     public ProtocolTimes Times => new(
         TimeSpan.FromSeconds(ReceiptSeconds), TimeSpan.FromMinutes(ReplyMinutes),
         TimeSpan.FromSeconds(ProgressLeadSeconds));
@@ -81,6 +88,7 @@ internal sealed record Settings
             SettleSeconds = Number(environment, "FORGE_INTERCOM_SETTLE_SECONDS", settings.SettleSeconds),
             ReplaceSeconds = Number(environment, "FORGE_INTERCOM_REPLACE_SECONDS", settings.ReplaceSeconds),
             StuckSeconds = Number(environment, "FORGE_INTERCOM_STUCK_SECONDS", settings.StuckSeconds),
+            ProgressLimit = Integer(environment, "FORGE_INTERCOM_PROGRESS_LIMIT", settings.ProgressLimit),
         };
         settings.Validate();
         return settings;
@@ -130,6 +138,12 @@ internal sealed record Settings
             throw InterComException.WrongCall("progressLeadSeconds must be shorter than replyMinutes.");
         }
 
+        if (ProgressLimit is < 0 or > MaxProgressLimit)
+        {
+            throw InterComException.WrongCall(string.Create(CultureInfo.InvariantCulture,
+                $"progressLimit is out of range: a whole number from 0 to {MaxProgressLimit}."));
+        }
+
         if (ReplaceSeconds * 1000 < 2.0 * PollMilliseconds)
         {
             throw InterComException.WrongCall("replaceSeconds must be at least two polls (pollMilliseconds) long: " +
@@ -171,6 +185,7 @@ internal sealed record Settings
             SettleSeconds = content.SettleSeconds ?? defaults.SettleSeconds,
             ReplaceSeconds = content.ReplaceSeconds ?? defaults.ReplaceSeconds,
             StuckSeconds = content.StuckSeconds ?? defaults.StuckSeconds,
+            ProgressLimit = content.ProgressLimit ?? defaults.ProgressLimit,
         };
     }
 
@@ -222,5 +237,6 @@ internal sealed record Settings
         int? PollMilliseconds,
         double? SettleSeconds,
         double? ReplaceSeconds,
-        double? StuckSeconds);
+        double? StuckSeconds,
+        int? ProgressLimit);
 }

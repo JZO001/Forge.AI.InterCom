@@ -14,6 +14,10 @@ internal sealed record ToolContext(
     TextReader In,
     TextWriter Out)
 {
+    /// <summary>A test's look at the moment a letter's body is on disk, before its stamp is taken (plan, chapter
+    /// 17.6).</summary>
+    internal Action? AfterBodyWritten { get; init; }
+
     /// <summary>
     /// The context of the running process. Both standard streams are UTF-8, whatever the console's code page: a draft
     /// piped in from a shell must arrive with its accents (measured: the console's own reader garbled them).

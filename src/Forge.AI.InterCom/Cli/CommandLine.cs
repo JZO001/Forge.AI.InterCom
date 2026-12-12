@@ -7,7 +7,10 @@ namespace Forge.AI.InterCom.Cli;
 /// </summary>
 internal static class CommandLine
 {
-    private static readonly HashSet<string> Valued = new(StringComparer.Ordinal) { "root", "as", "minutes", "after" };
+    private static readonly HashSet<string> Valued = new(StringComparer.Ordinal)
+    {
+        "root", "as", "minutes", "after", "receipt", "progress", "reply",
+    };
 
     public const string Usage = """
         forge-intercom <command> [--root <folder>] [--as <id>]
@@ -19,8 +22,21 @@ internal static class CommandLine
                                       report the reviewer's new letters (NEW) and late receipts
                                       (LATE-RECEIPT) until TIMEOUT
           status                      the watcher, the unread letters, the open requests and their deadlines
-          read <letter>...            mark letters read
+          read <letter>...            mark letters read (with --as <reviewer>, the reviewer's)
           next                        the next free letter name
+
+        The reviewer's commands:
+          respond <request> --receipt <text> --progress <text>
+                                      acknowledge a request, and register the text of its progress letters
+          respond <request> --progress <text>
+                                      change the progress text
+          respond <request> --renew [--progress <text>]
+                                      renew the budget of progress letters the inbox sends on its own
+          respond <request> --reply <file | ->
+                                      publish the final reply
+          inbox [--minutes N] [--replace]
+                                      report requests (REQUEST) and send due progress letters, until stopped
+          pending                     the open requests, their deadlines and the next progress letters
         """;
 
     public static async Task<int> RunAsync(IReadOnlyList<string> args, ToolContext context,
@@ -44,9 +60,17 @@ internal static class CommandLine
             var asId = arguments.Value("as");
             return arguments.Command switch
             {
-                "send" or "wait" or "watch" or "status" or "read" or "next" =>
+                "send" or "wait" or "watch" or "status" or "next" =>
                     await RequesterCommands.RunAsync(arguments, Session.OpenAsRequester(context, root, asId),
                         cancellationToken).ConfigureAwait(false),
+                "read" =>
+                    await RequesterCommands.RunAsync(arguments,
+                        Session.Open(context, root, asId, Session.Role.Either), cancellationToken)
+                        .ConfigureAwait(false),
+                "respond" or "inbox" or "pending" =>
+                    await ReviewerCommands.RunAsync(arguments,
+                        Session.Open(context, root, asId, Session.Role.Reviewer), cancellationToken)
+                        .ConfigureAwait(false),
                 _ => throw InterComException.WrongCall(
                     $"Unknown command '{arguments.Command}'. 'forge-intercom help' lists the commands."),
             };

@@ -169,7 +169,7 @@ internal static class RequesterCommands
     /// The request to wait for. A request that cannot be read this moment (a sync client or a scanner has it open) is
     /// read again until <c>stuckSeconds</c>: only a readable one can say whether it is a request.
     /// </summary>
-    private static async Task<Letter> FindRequestAsync(Session session, string requestName,
+    internal static async Task<Letter> FindRequestAsync(Session session, string requestName,
         CancellationToken cancellationToken)
     {
         var time = session.Context.Time;
@@ -359,15 +359,7 @@ internal static class RequesterCommands
                 continue;
             }
 
-            var stage = state.Stage(now) switch
-            {
-                RequestStage.AwaitingReceipt => "awaiting-receipt",
-                RequestStage.NoReceipt => "no-receipt",
-                RequestStage.Acknowledged => "acknowledged",
-                RequestStage.Extended => string.Create(CultureInfo.InvariantCulture,
-                    $"extended progress={state.Progress.Count}"),
-                _ => "answered",
-            };
+            var stage = StageText(state, now);
             var late = state.ReceiptLate ? " late-receipt" : string.Empty;
             var isExpired = state.IsExpired(now);
             var unreadable = UnreadableAfter(session, letters, request);
@@ -386,6 +378,17 @@ internal static class RequesterCommands
 
         return ExitCodes.Done;
     }
+
+    /// <summary>A request's live stage as the output writes it (status, pending, inbox).</summary>
+    internal static string StageText(RequestState state, DateTimeOffset now) => state.Stage(now) switch
+    {
+        RequestStage.AwaitingReceipt => "awaiting-receipt",
+        RequestStage.NoReceipt => "no-receipt",
+        RequestStage.Acknowledged => "acknowledged",
+        RequestStage.Extended => string.Create(CultureInfo.InvariantCulture,
+            $"extended progress={state.Progress.Count}"),
+        _ => "answered",
+    };
 
     private static async Task<int> ReadAsync(Arguments arguments, Session session,
         CancellationToken cancellationToken)
@@ -461,7 +464,7 @@ internal static class RequesterCommands
     /// comes as NEW once it can be read. A letter that can be read again is forgotten here, so the watch keeps nothing
     /// for it; should it become unreadable again, its clock starts anew.
     /// </summary>
-    private static void ReportUnreadable(Session session, IReadOnlyList<Letter> letters, DateTimeOffset now, int after,
+    internal static void ReportUnreadable(Session session, IReadOnlyList<Letter> letters, DateTimeOffset now, int after,
         Dictionary<string, DateTimeOffset> unreadable)
     {
         var stillUnreadable = letters.Where(letter => letter.Unreadable).Select(letter => letter.FileName)
@@ -487,7 +490,7 @@ internal static class RequesterCommands
         }
     }
 
-    private static bool Settled(Letter letter, DateTimeOffset now, TimeSpan settle,
+    internal static bool Settled(Letter letter, DateTimeOffset now, TimeSpan settle,
         Dictionary<string, (long Size, DateTime Written, DateTimeOffset Since)> settling)
     {
         var info = new FileInfo(letter.Path);
@@ -507,7 +510,7 @@ internal static class RequesterCommands
     }
 
     /// <summary>The letter's first Markdown heading, for the output line; empty when it has none.</summary>
-    private static string Title(Letter letter)
+    internal static string Title(Letter letter)
     {
         try
         {

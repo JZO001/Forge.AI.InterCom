@@ -294,4 +294,58 @@ public sealed class MailboxTests : IDisposable
         exception.Prefix.ShouldBe("MAILBOX-ERROR");
         File.Exists(target).ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task Publish_ShouldStampRightBeforeTheRename_AfterTheBodyIsWritten()
+    {
+        // Plan, chapter 17.6 (the reviewer, letters 79 and 82): a long body must not leave the stamp behind.
+        var clock = new ManualClock(Letters.T0);
+        var mailbox = new Mailbox(_temp.CreateFolder("box"), clock)
+        {
+            AfterBodyWritten = () => clock.Now = Letters.At(5),
+        };
+        mailbox.EnsureUsable();
+        var body = "# Válasz: árvíztűrő tükörfúrógép\n\n" + new string('é', 10_000) + "\n";
+
+        Letter letter;
+        using (var held = await mailbox.LockAsync(CancellationToken.None))
+        {
+            letter = await mailbox.PublishAsync(held, "requester", "reviewer", LetterHeader.ForRequest, body,
+                CancellationToken.None);
+        }
+
+        letter.Header!.Sent.ShouldBe(Letters.At(5));
+        File.ReadAllText(letter.Path).ShouldBe(
+            "<!-- forge-intercom: request sent=2026-12-12T10:05:00.0000000Z -->\n\n" + body);
+    }
+
+    [Theory]
+    [InlineData(19.5, true)]
+    [InlineData(20, true)]
+    [InlineData(20.001, false)]
+    public async Task Publish_WithAGuard_ShouldPublishOnlyAStampItAccepts(double stampMinutes, bool published)
+    {
+        // Plan, chapter 17.4: the guard sees the stamp taken right before the rename; a stamp at the deadline itself
+        // is in time.
+        var deadline = Letters.At(20);
+        var clock = new ManualClock(Letters.At(19));
+        var mailbox = new Mailbox(_temp.CreateFolder("box"), clock)
+        {
+            AfterBodyWritten = () => clock.Now = Letters.At(stampMinutes),
+        };
+        mailbox.EnsureUsable();
+        var request = new LetterName(1, "requester", "reviewer");
+
+        Letter? letter;
+        using (var held = await mailbox.LockAsync(CancellationToken.None))
+        {
+            letter = await mailbox.PublishAsync(held, "reviewer", "requester",
+                sent => LetterHeader.ForProgress(request, 1, sent), "Still working.\n",
+                stamp => stamp.Sent <= deadline, TimeSpan.FromSeconds(5), CancellationToken.None);
+        }
+
+        (letter is not null).ShouldBe(published);
+        mailbox.ReadLetters().Count.ShouldBe(published ? 1 : 0);
+        Directory.EnumerateFiles(mailbox.StateFolder, "*.tmp").ShouldBeEmpty();
+    }
 }

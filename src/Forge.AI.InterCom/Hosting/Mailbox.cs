@@ -80,6 +80,16 @@ internal sealed class Mailbox
             .ToList();
     }
 
+    /// <summary>Tries the shared publish lock for a moment only; null when another publisher holds it now. The
+    /// reviewer's inbox uses it, so that a publisher holding the lock cannot hold up its look at new requests (plan,
+    /// chapter 17.4).</summary>
+    public async Task<FileLock?> TryLockAsync(TimeSpan wait, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(StateFolder);
+        return await FileLock.AcquireAsync(System.IO.Path.Combine(StateFolder, "publish.lock"), wait,
+            TimeProvider.System, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Takes the shared publish lock, under which letters are published and read marks written; a lock that
     /// stays taken for <c>stuckSeconds</c> makes the mailbox unusable.</summary>
     public async Task<FileLock> LockAsync(CancellationToken cancellationToken)
@@ -92,16 +102,34 @@ internal sealed class Mailbox
                 $"{path}: the publish lock stayed taken for {Output.Seconds(_stuck.TotalSeconds)} s.");
     }
 
+    /// <summary>A test's look at the moment an attempt's body is on disk, before its stamp is taken.</summary>
+    internal Action? AfterBodyWritten { get; init; }
+
     /// <summary>
     /// Publishes a letter. The caller holds the publish lock and has checked, under it, that the letter may be
-    /// published. The next number is chosen, the publish time stamped, the file written under a temporary name and
-    /// renamed into place; a number taken meanwhile by a file outside the lock moves the letter to the next one.
+    /// published. The next number is chosen, the file written under a temporary name, stamped and renamed into place;
+    /// a number taken meanwhile by a file outside the lock moves the letter to the next one.
     /// </summary>
     public async Task<Letter> PublishAsync(FileLock heldLock, string from, string to,
-        Func<DateTimeOffset, LetterHeader> header, string body, CancellationToken cancellationToken)
+        Func<DateTimeOffset, LetterHeader> header, string body, CancellationToken cancellationToken) =>
+        await PublishAsync(heldLock, from, to, header, body, accept: null, _stuck, cancellationToken)
+            .ConfigureAwait(false) ??
+        throw new InvalidOperationException("A letter without a guard cannot be refused.");
+
+    /// <summary>
+    /// Publishes a letter, as above, with a guard on every attempt's stamp: an attempt whose stamp
+    /// <paramref name="accept"/> refuses is not published, and the result is null (plan, chapter 17.4: a progress
+    /// letter stamped after the deadline in force would extend nothing, so it must not appear). A foreign handle may
+    /// hold up an attempt's rename for <paramref name="stuck"/>; then the mailbox counts as unusable.
+    /// </summary>
+    public async Task<Letter?> PublishAsync(FileLock heldLock, string from, string to,
+        Func<DateTimeOffset, LetterHeader> header, string body, Func<LetterHeader, bool>? accept, TimeSpan stuck,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(heldLock);
+        ArgumentNullException.ThrowIfNull(body);
         RemoveLeftovers(holdingPublishLock: true);
+        var content = Utf8NoBom.GetBytes("\n\n" + body.TrimStart('\uFEFF'));
         var number = ReadLetters().Select(letter => letter.Name.Number).DefaultIfEmpty(0).Max() + 1;
         for (var attempt = 0; attempt < 100; attempt++, number++)
         {
@@ -117,16 +145,23 @@ internal sealed class Mailbox
                 continue;
             }
 
-            // A hand-written file may have taken the number meanwhile, in either direction: look again.
+            // A hand-written file may have taken the number meanwhile, in either direction: look again. A refused
+            // stamp ends the attempt as a taken number does: nothing is renamed, and its temporary file goes.
+            var refused = false;
             var stamped = await PlaceAsync(
                 () => System.IO.Path.Combine(StateFolder, $"publish-{Guid.NewGuid():N}.tmp"),
                 temporary =>
                 {
-                    var stamp = header(_time.GetUtcNow());
-                    File.WriteAllText(temporary, stamp.Format() + "\n\n" + body.TrimStart('\uFEFF'), Utf8NoBom);
+                    var stamp = WriteStamped(temporary, header, content);
+                    refused = accept is not null && !accept(stamp);
                     return stamp;
                 },
-                target, () => NumberTaken(number), _stuck, cancellationToken).ConfigureAwait(false);
+                target, () => refused || NumberTaken(number), stuck, cancellationToken).ConfigureAwait(false);
+            if (refused)
+            {
+                return null;
+            }
+
             if (stamped is not null)
             {
                 return new Letter(name, stamped, target);
@@ -134,6 +169,32 @@ internal sealed class Mailbox
         }
 
         throw InterComException.Unusable("MAILBOX-ERROR", $"{Path}: no free letter number to publish under.");
+    }
+
+    /// <summary>
+    /// Writes an attempt's temporary file: the header with a placeholder time and the body first, then the stamp, taken
+    /// right before the rename and written into the header in place (plan, chapter 17.6; the reviewer, letters 79 and
+    /// 82). So the stamp is the moment before the letter appears, however long the body took to write. The header has
+    /// a fixed width for a given kind and request: the time always has seven decimals and a four-digit year.
+    /// </summary>
+    private LetterHeader WriteStamped(string temporary, Func<DateTimeOffset, LetterHeader> header, byte[] content)
+    {
+        var placeholder = Utf8NoBom.GetBytes(header(_time.GetUtcNow()).Format());
+        using var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        stream.Write(placeholder);
+        stream.Write(content);
+        stream.Flush();
+        AfterBodyWritten?.Invoke();
+        var stamp = header(_time.GetUtcNow());
+        var line = Utf8NoBom.GetBytes(stamp.Format());
+        if (line.Length != placeholder.Length)
+        {
+            throw new InvalidOperationException("A header changed its width between two stamps.");
+        }
+
+        stream.Position = 0;
+        stream.Write(line);
+        return stamp;
     }
 
     /// <summary>
@@ -279,9 +340,7 @@ internal sealed class Mailbox
     private void RemoveLeftovers(bool holdingPublishLock)
     {
         var tooOld = DateTime.UtcNow - _stuck;
-        var candidates = Directory.EnumerateFiles(StateFolder, "*.tmp")
-            .Concat(Directory.EnumerateDirectories(StateFolder)
-                .SelectMany(folder => Directory.EnumerateFiles(folder, "*.tmp")));
+        var candidates = Directory.EnumerateFiles(StateFolder, "*.tmp", SearchOption.AllDirectories);
         foreach (var file in candidates)
         {
             var publishTemporary = System.IO.Path.GetFileName(file).StartsWith("publish-", StringComparison.Ordinal) &&

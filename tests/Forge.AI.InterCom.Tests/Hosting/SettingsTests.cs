@@ -25,6 +25,16 @@ public sealed class SettingsTests : IDisposable
         settings.Poll.ShouldBe(TimeSpan.FromSeconds(1));
         settings.Settle.ShouldBe(TimeSpan.FromSeconds(3));
         settings.Replace.ShouldBe(TimeSpan.FromSeconds(10));
+        settings.ProgressLimit.ShouldBe(3);
+    }
+
+    [Fact]
+    public void TheProgressLimit_ShouldComeFromTheFileOrTheEnvironment()
+    {
+        var file = _temp.WriteFile("forge-intercom.json", """{ "progressLimit": 5 }""");
+
+        Settings.Load(file, Environment([])).ProgressLimit.ShouldBe(5);
+        Settings.Load(file, Environment(new() { ["FORGE_INTERCOM_PROGRESS_LIMIT"] = "0" })).ProgressLimit.ShouldBe(0);
     }
 
     [Fact]
@@ -89,6 +99,9 @@ public sealed class SettingsTests : IDisposable
     [InlineData("FORGE_INTERCOM_POLL_MILLISECONDS", "1e300")]
     [InlineData("FORGE_INTERCOM_POLL_MILLISECONDS", "1.5")]
     [InlineData("FORGE_INTERCOM_REPLACE_SECONDS", "1")]
+    [InlineData("FORGE_INTERCOM_PROGRESS_LIMIT", "-1")]
+    [InlineData("FORGE_INTERCOM_PROGRESS_LIMIT", "1001")]
+    [InlineData("FORGE_INTERCOM_PROGRESS_LIMIT", "2.5")]
     public void AnInvalidValue_ShouldBeAWrongCall(string name, string value)
     {
         var exception = Should.Throw<InterComException>(() =>

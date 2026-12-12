@@ -116,30 +116,42 @@ internal sealed class ToolRunner
 
     public string Input { get; set; } = string.Empty;
 
+    /// <summary>Called when a letter's body is on disk, before its stamp (plan, chapter 17.6).</summary>
+    public Action? AfterBodyWritten { get; set; }
+
     public ToolRunner With(string name, string? value)
     {
         _environment[name] = value;
         return this;
     }
 
-    public async Task<(int ExitCode, IReadOnlyList<string> Lines)> RunAsync(
-        string arguments, CancellationToken cancellationToken = default)
+    public Task<(int ExitCode, IReadOnlyList<string> Lines)> RunAsync(
+        string arguments, CancellationToken cancellationToken = default) =>
+        RunArgsAsync(Split(arguments), cancellationToken);
+
+    /// <summary>Runs a command whose arguments may hold spaces, e.g. a receipt text.</summary>
+    public async Task<(int ExitCode, IReadOnlyList<string> Lines)> RunArgsAsync(
+        string[] arguments, CancellationToken cancellationToken = default)
     {
         var output = new SynchronizedLines();
         var context = new ToolContext(StartDirectory, name => _environment.GetValueOrDefault(name),
-            DocumentsFolder, Time, new StringReader(Input), output);
-        var code = await CommandLine.RunAsync(Split(arguments), context, cancellationToken);
+            DocumentsFolder, Time, new StringReader(Input), output) { AfterBodyWritten = AfterBodyWritten };
+        var code = await CommandLine.RunAsync(arguments, context, cancellationToken);
         return (code, output.Lines);
     }
 
     /// <summary>Starts a long-running command and gives its output as it grows.</summary>
-    public (Task<int> Run, SynchronizedLines Output) Start(string arguments, CancellationToken cancellationToken)
+    public (Task<int> Run, SynchronizedLines Output) Start(string arguments, CancellationToken cancellationToken) =>
+        StartArgs(Split(arguments), cancellationToken);
+
+    /// <summary>Starts a long-running command whose arguments may hold spaces.</summary>
+    public (Task<int> Run, SynchronizedLines Output) StartArgs(string[] arguments,
+        CancellationToken cancellationToken)
     {
         var output = new SynchronizedLines();
         var context = new ToolContext(StartDirectory, name => _environment.GetValueOrDefault(name),
-            DocumentsFolder, Time, new StringReader(Input), output);
-        var run = Task.Run(() => CommandLine.RunAsync(Split(arguments), context, cancellationToken),
-            cancellationToken);
+            DocumentsFolder, Time, new StringReader(Input), output) { AfterBodyWritten = AfterBodyWritten };
+        var run = Task.Run(() => CommandLine.RunAsync(arguments, context, cancellationToken), cancellationToken);
         return (run, output);
     }
 
