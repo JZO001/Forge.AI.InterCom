@@ -1,6 +1,6 @@
 # Forge.AI.InterCom – terv
 
-*Állapot: terv, 2026-12-12. Kód még nincs. A sorrend: Aurora átnézi a tervet, utána Zoltán, és csak az ő jóváhagyása után kezdődik a kódolás.*
+*Állapot: terv, 2026-12-12. Aurora átnézte (70. levél): mehet Zoltán elé, a négy kötelező pontosítása beépítve (15. fejezet). Kód még nincs; Zoltán jóváhagyása után kezdődik a kódolás.*
 
 ## 1. Mi ez, és miért kell
 
@@ -40,36 +40,47 @@ A már érvényes protokollszabályok, amelyeket az eszköz megtart: a kérő cs
 | Nyugta | `<!-- Acknowledged-For: <levél> -->` | `<!-- aurora-design: received <levél> -->` | `<!-- forge-intercom: receipt <levél> -->` |
 | Státusz | `<!-- Progress-For: <levél> -->` és `<!-- Wait-Until: <UTC> -->` | `<!-- aurora-design: progress:N <levél> -->` | `<!-- forge-intercom: progress:N <levél> -->` |
 | Végleges válasz | `<!-- In-Reply-To: <levél> -->` | `<!-- aurora-design: reply <levél> -->` | `<!-- forge-intercom: reply <levél> -->` |
-| Kézzel írt válasz (jelölés nélkül) | nem számít válasznak | válasznak számít | válasznak számít |
+| Kézzel írt válasz (jelölés nélkül) | nem számít válasznak | válasznak számít (a legkorábbi nyitott kérésre) | nem számít válasznak, nem zár le kérést; a kézzel írt szöveget a `respond --reply` köti a kéréshez (15. fejezet, 3. pont) |
 | A kérő várakozásának vége | `ANSWERED` / `ABSENT` / `DEADLINE` | `REPLY` / `NO-RECEIPT` / `NO-REPLY` | `REPLY` / `NO-RECEIPT` / `NO-REPLY` |
 | A 20 perc kezdete (a kérőnél) | a levél közzététele | a nyugta | a nyugta (2. fejezet, 7. pont) |
-| Hosszabbítás | a `Wait-Until` időpontja | minden státusz +20 perc | minden státusz +20 perc a kérő határidejétől |
-| A közzététel ideje | a fájl módosítási ideje | a fájl módosítási ideje | a levél fejlécében (5. fejezet) |
-| Állapot | a git közös mappájában (`aurora-review/`) | a postaládában (`.aurora-inbox/`) | a postaládában (`.intercom/`) |
-| A kérő figyelője | Monitor alatt 30 percig, levelenként egy sor | levelenként kilép, újraindítás `-After`-rel | mindkettő (6. fejezet) |
+| Hosszabbítás | a `Wait-Until` időpontja | minden státusz +20 perc | minden státusz +20 perc a kérő határidejétől, ha a határidő előtt jelent meg |
+| A közzététel ideje | a fájl módosítási ideje | a fájl módosítási ideje | minden levél fejlécében (`sent=`, a zár alatt; 4–5. fejezet) |
+| Állapot | a git közös mappájában (`aurora-review/`) | a postaládában (`.aurora-inbox/`) | a postaládában (`.intercom/`); a protokollállapot a közzétett levelekből számolva |
+| A kérő figyelője | Monitor alatt 30 percig, levelenként egy sor | levelenként kilép, újraindítás `-After`-rel | mindkettő, szerepenként egy, fájlzárral (6. fejezet) |
 
-A választások a mért, működő megoldásokból jönnek: a RoundTable zárja, kimenetnevei és órája (Zoltán szava szerint), a SemanticUI `--status`-a és folyamatos figyelője. A jelölés egyetlen, semleges előtagot kap (`forge-intercom:`), hogy egyik szereplő neve se legyen benne.
+A választások a mért, működő megoldásokból jönnek: a RoundTable zárja, kimenetnevei és órája (Zoltán szava szerint), a SemanticUI `--status`-a és folyamatos figyelője. A jelölés nélküli levélnél a SemanticUI szigorúbb szabálya marad, Aurora átnézése szerint (70. levél): két nyitott kérésnél egy kézzel írt válasz a rosszat zárná le. A jelölés egyetlen, semleges előtagot kap (`forge-intercom:`), hogy egyik szereplő neve se legyen benne.
 
 ## 4. A protokoll
 
 **Résztvevők.** Pontosan két szerep: kérő (`requester`) és átnéző (`reviewer`). Mindkettőnek van azonosítója a fájlnévhez (kisbetűs ASCII, pl. `claude`, `aurora`) és megjelenített neve. Mindkettő a beállításból jön; a csomag egyiket sem ismeri előre. A formátum több résztvevőt is elbírna (a fájlnév a küldőt és a címzettet is hordozza), de az első változat kétszereplős: mindkét mai levelezés az.
 
-**A levelek fajtái.** Az első sor mutatja meg, mi a fájl:
+**A levelek fajtái.** Az első sor mutatja meg, mi a fájl. Minden jelölt levél hordozza a közzététele idejét (`sent=`, UTC, ISO 8601, hét tizedesjeggyel), a kérésre válaszolók a kérés fájlnevét is:
 
-- `<!-- forge-intercom: request sent=<UTC ISO 8601> -->`: a kérő levele. A `send` írja, a közzététel pillanatával.
-- `<!-- forge-intercom: receipt <levél> -->`: az átvételi nyugta.
-- `<!-- forge-intercom: progress:N <levél> -->`: az N-edik státuszlevél („még dolgozom, kérek még 20 percet”).
-- `<!-- forge-intercom: reply <levél> -->`: a végleges válasz; lezárja a kérést.
-- Jelölés nélküli levél az átnézőtől: kézzel írt válasz, a legkorábbi nyitott kérésre számít (ahogy a RoundTable-ben).
+```text
+<!-- forge-intercom: request sent=2026-12-12T10:00:00.0000000Z -->
+<!-- forge-intercom: receipt 01_claude_to_aurora.md sent=2026-12-12T10:00:24.4076526Z -->
+<!-- forge-intercom: progress:1 01_claude_to_aurora.md sent=2026-12-12T10:19:00.0000000Z -->
+<!-- forge-intercom: reply 01_claude_to_aurora.md sent=2026-12-12T10:22:05.0000000Z -->
+```
 
-**Az idő.**
+- `request`: a kérő levele.
+- `receipt <kérés>`: az átvételi nyugta.
+- `progress:N <kérés>`: az N-edik státuszlevél („még dolgozom, kérek még 20 percet”). Az N kérésenként egyedi és folytonos (1, 2, 3…); egy másolat vagy egy kihagyott sorszám nem hosszabbít.
+- `reply <kérés>`: a végleges válasz; lezárja a kérést. A válasz mindig megnevezi a kérését: két nyitott kérésnél csak így biztos, melyik zárul le.
+- Jelölés nélküli levél az átnézőtől (kézzel a mappába tett fájl): a kérő figyelője jelzi (`NEW`), de egyik kérést sem zárja le, és a határidőkbe sem számít. Egy kézzel írt választ az átnéző a `respond <kérés> --reply <fájl vagy ->` paranccsal tesz közzé (6. fejezet).
 
-- **Nyugtaablak:** a kérés `sent` idejétől 2 perc. Ha addig sem nyugta, sem válasz nem érkezik: `NO-RECEIPT`, az átnéző nincs a vonalon. A kérő a saját ajánlásaival folytatja, és ezt megírja az embernek.
-- **Válaszidő a kérőnél:** a nyugta idejétől 20 perc, és minden státuszlevél további 20 percet ad: határidő = nyugta + 20 perc × (1 + a státuszlevelek száma). Ha lejár: `NO-REPLY`.
-- **Az átnéző órája:** a kérés `sent` idejétől számít. Egy perccel a saját határideje előtt (a 19., 39., 59. percben, és így tovább), ha a válasz még nincs kész, a figyelője kiküldi a státuszlevelet. Mivel a nyugta a levél után jön, a kérő határideje legfeljebb 2 perccel későbbi, így a státusz mindig időben ér oda.
-- **Késve érkező levél:** a kérő a `NO-RECEIPT` vagy a `NO-REPLY` után érkező nyugtát és választ is feldolgozza; a figyelője jelzi őket.
+A `sent` időt az író a közös zár alatt, közvetlenül az átnevezés előtt állítja elő (5. fejezet). Minden döntés a `sent` időből születik, nem a fájl módosítási idejéből és nem abból, mikor vette észre a másik oldal.
 
-**A nyelv.** A kérő azon a nyelven ír, amelyen az ember őt megszólítja; az átnéző a nyugtát, a státuszt és a választ a levél nyelvén írja. A státusz szövegét az átnéző a nyugtával együtt adja meg (`respond --receipt … --progress …`), és a figyelője abból küldi.
+**Az idő.** Példa: a fenti négy levélnél a kérő első határideje 10:20:24.4076526Z, a státusz után 10:40:24.4076526Z.
+
+- **Nyugtaablak:** a kérés `sent` idejétől 2 perc. Nyugtának számít minden `receipt` és `reply`, amelynek a `sent` ideje az ablakon belül van. Ha nincs ilyen: `NO-RECEIPT`, az átnéző nincs a vonalon; a kérő a saját ajánlásaival folytatja, és ezt megírja az embernek.
+- **Válaszidő a kérőnél:** a nyugta `sent` idejétől 20 perc, és minden érvényes státuszlevél további 20 percet ad: határidő = nyugta + 20 perc × (1 + az érvényes státuszlevelek száma). Egy `progress:k` akkor érvényes, ha k az előző utáni sorszám, és a `sent` ideje nem későbbi az addigi határidőnél; ami a határidő után jelent meg, nem hosszabbít. Ha a határidőig nincs `reply`: `NO-REPLY`.
+- **Határidőnél újraolvasás:** a nyugtaablak és a válaszidő végén a várakozó megszerzi a közzétételi zárat, és alatta olvassa újra a postaládát. Ami a határidő előtt kapott `sent` időt, az addigra a helyén van (az író a zár alatt bélyegez és nevez át); ami a zár miatt csak utána kapott időt, az valóban késve jelent meg.
+- **Az esetek:** a határidő előtt közzétett, de később észlelt válasz `REPLY`; a határidő után közzétett válasz késő válasz; a nyugta előtt érkező végleges válasz `REPLY`, és utána nyugta már nem jelenhet meg. Egy lezárt `wait` lezárt marad: a késve érkező nyugtát és választ a kérő figyelője jelzi, a `status` mutatja, és olvasható.
+- **Az átnéző órája:** a kérés `sent` idejétől számít. Egy perccel a saját határideje előtt (a 19., 39., 59. percben, és így tovább), ha a válasz még nincs kész, a figyelője kiküldi a következő státuszlevelet. Mivel a nyugta a levél után jön, a kérő határideje legfeljebb 2 perccel későbbi, így a státusz időben ér oda.
+- **Kimaradt státusz** (pl. az átnéző figyelője újraindult): ha a következő státusz esedékes, és a kérő határideje, a közzétett levelekből számolva, még nyitott, a figyelő azonnal kiküldi. Ha a kérő határideje már lejárt, nem küld státuszt; a késő végleges válasz elég.
+
+**A nyelv.** A kérő azon a nyelven ír, amelyen az ember őt megszólítja; az átnéző a nyugtát, a státuszt és a választ a levél nyelvén írja. A státusz szövegét az átnéző a nyugtával együtt adja meg (`respond --receipt … --progress …`), és a figyelője abból küldi, de csak közzétett nyugta mellett.
 
 **Ki mit ír.** A kérő csak kérést; az átnéző nyugtát, státuszt (a figyelője) és választ. Egyik sem módosít meglévő levelet: minden levél új fájl.
 
@@ -77,20 +88,24 @@ A választások a mért, működő megoldásokból jönnek: a RoundTable zárja,
 
 **A gyökér:** `Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)` + `Forge.AI.InterCom`. Ez a valódi Documents mappát adja, akkor is, ha a Windows OneDrive-ra irányította. Ma ezen a gépen `C:\Users\<felhasználó>\Documents`.
 
-**A postaláda neve**, sorrendben:
+**A postaláda**, ebben a sorrendben; az első, amelyik ad választ, dönt:
 
-1. A beállítás `mailboxName`-je vagy a `FORGE_INTERCOM_MAILBOX` környezeti változó (teljes útvonal), ha meg van adva.
-2. A solution fájl: az aktuális mappától felfelé haladva az első mappa, amelyben `*.slnx` vagy `*.sln` van. Ha ott egy van, annak neve kiterjesztés nélkül. Ha több van, az, amelyiknek a neve a mappa nevével egyezik (munkafában a fő repó neve, tehát a `.git` közös mappájának szülője); ha így sem egyértelmű, hiba, azzal a javaslattal, hogy a beállításban legyen megadva.
-3. A git fő repójának mappaneve (`git rev-parse --path-format=absolute --git-common-dir` szülője), munkafából is a fő checkouté.
-4. Egyik sincs: hiba, a beállítás javaslatával. Csendes tipp nincs: két oldal más postaládát nem nézhet.
+1. A `FORGE_INTERCOM_MAILBOX` környezeti változó (teljes útvonal): a teszteknek és egy homokozóban futó oldalnak.
+2. Az aktuális mappától felfelé az első `forge-intercom.json`: a `mailboxRoot` és a `mailboxName` kulcsa (7. fejezet). Az `init` a feloldott nevet kifejezetten beleírja, így a beállítófájl után a többi szabály csak az `init`-nek és a beállítófájlnál régebbi ágaknak kell.
+3. A git fő checkoutjának `forge-intercom.json`-ja (`git rev-parse --path-format=absolute --git-common-dir` szülője): egy olyan ág munkafájából, amely még a beállítófájl előtt vált el.
+4. A solution fájl a git munkafa gyökerében (`git rev-parse --show-toplevel`), nem a legközelebbi felfelé: a SemanticUI-ban a `POC/OrderDesk.slnx` egy beágyazott solution, és a `POC/`-ból indítva más postaládát adna. Ha a gyökérben egy van, annak neve kiterjesztés nélkül; ha több, az, amelyiknek a neve a fő checkout mappanevével egyezik; ha így sem egyértelmű, hiba, a beállítás javaslatával. Git nélkül az aktuális mappától felfelé az első solution fájl.
+5. A git fő checkoutjának mappaneve.
+6. Egyik sincs: hiba, a beállítás javaslatával. Csendes tipp nincs: két oldal más postaládát nem nézhet.
 
-A `status` mindig kiírja a feloldott útvonalat, hogy a két oldal összevethesse.
+A fő checkoutból, egy munkafából és a `POC/`-ból indítva ugyanaz a postaláda (10. fejezet). Ez Zoltán 5. döntését nem érinti (a név a solution fájlból jön), csak a keresés módját.
 
-**A számozás.** Közös zár a postaládában (`.intercom/publish.lock`, kizárólagos fájlkezelővel, mint a RoundTable-ben), amíg a következő sorszámot kiválasztja és a fájlt a helyére mozgatja. A közzététel ideiglenes névvel és felülírás nélküli átnevezéssel történik, így a másik oldal sosem lát félkész fájlt.
+**Az induló ellenőrzés.** A `status`, a `watch` és az `inbox` indításkor kiírja a feloldott útvonalat (`MAILBOX <útvonal>`), és egy ideiglenes fájl létrehozásával és törlésével a `.intercom/` alatt kipróbálja az olvasást és az írást. Hiba esetén megnevezi az útvonalat és a hibát (olvasási vagy írási), és 2-es kóddal kilép. A homokozó, az operációs rendszer és a másik oldal jogosultsága így az első parancsnál kiderül, nem az első levélnél.
 
-**A közzététel ideje a fejlécben.** A kérés `sent` idejét a `send` írja a fejlécbe, a többi levélét a fájlnév sorszáma és a fejléc köti a kéréshez. A fájl módosítási idejére nem épít: egy OneDrive- vagy MEGA-szinkron megváltoztathatja.
+**A zár.** Közös zár a postaládában (`.intercom/publish.lock`, kizárólagos fájlkezelővel, mint a RoundTable-ben). A zár alatt történik: a kérés és az addigi protokollállapot újraolvasása, a duplikáció és a lezárás ellenőrzése, a következő sorszám kiválasztása, a `sent` idő bélyegzése, végül a felülírás nélküli átnevezés az ideiglenes névről. Így a másik oldal sosem lát félkész fájlt; két `respond --receipt` hívásból egy nyugta lesz; egy közzétett végleges válasz után státusz nem jelenik meg; és a határidőnél a zár alatt újraolvasó várakozó minden olyan levelet lát, amely a határidő előtt kapott időt (4. fejezet).
 
-**Az állapot** a postaládában, a `.intercom/` alatt, résztvevőnként: az olvasottnak jelölt levelek, a futó figyelő folyamatazonosítója, és az átnézőnél a kérésenkénti státuszszöveg és ütemezés. Gitre nincs szükség, minden munkafából ugyanaz.
+**A közzététel ideje a fejlécben.** Minden jelölt levél fejlécében ott a `sent` idő, és a kérésre válaszolókban a kérés fájlneve. A fájl módosítási idejére és az észlelés idejére nem épít: egy OneDrive- vagy MEGA-szinkron megváltoztathatja, újraindítás után pedig más.
+
+**Az állapot.** A protokollállapot (a következő sorszám, a nyugta, az érvényes státuszok, az aktív határidő, a lezárás) nem állapotfájlban él: minden parancs a közzétett levelekből számolja, így újraindítás és megszakítás után is ugyanazt adja, és egy jelzőfájl törlése semminek sem feltétele. A `.intercom/` alatt, résztvevőnként, csak ami a levelekből nem jön: az olvasottnak jelölt levelek, a figyelő zárfájlja (6. fejezet), és az átnézőnél a kérésenkénti státuszszöveg. Ez utóbbit a `respond --receipt` ideiglenes fájlba írással és átnevezéssel a nyugta közzététele előtt teszi a helyére; a figyelő csak közzétett nyugta mellett használja, így egy megszakítás a kettő között nem hagy félállapotot. Gitre nincs szükség, minden munkafából ugyanaz.
 
 **A postaláda `README.md`-je:** a protokoll rövid leírása, az `init` írja; az ember is ebből érti meg, mi van a mappában.
 
@@ -104,17 +119,20 @@ A `status` mindig kiírja a feloldott útvonalat, hogy a két oldal összevethes
 
 - `send <vázlat> [--wait]`: a vázlatot (fájl vagy `-` a standard bemenetről) a zár alatt a következő sorszámmal közzéteszi, a fejléccel; kiírja: `SENT <fájl>`. A `--wait`-tel utána úgy folytatja, mint a `wait`.
 - `wait <levél>`: kiírja a `RECEIPT <fájl>` és a `PROGRESS <fájl> until <idő>` sorokat, majd egy záró sort: `REPLY <fájl>`, `NO-RECEIPT` vagy `NO-REPLY`. A záró sor előtt `ALSO <fájl>` jelzi a közben érkezett, más kérésre szóló választ.
-- `watch [--minutes N] [--once] [--after N]`: az átnéző új leveleit jelzi (`NEW <fájl>`), a vezérlőleveleket (nyugta, státusz) nem. A `--minutes` folyamatos figyelés a Claude Code Monitorja alá, a végén `TIMEOUT` sorral; a `--once` az első levélnél kilép (a háttérfuttatás stílusa). Egyszerre egy figyelő fut: az új leállítja a régit.
-- `status`: fut-e figyelő; az olvasatlan levelek; a válasz nélküli kérések az állapotukkal (nyugta nélkül, nyugtázva, hosszabbítva) és a határidejükkel; `QUIET`, ha két kérés határideje válasz nélkül lejárt.
+- `watch [--minutes N] [--once] [--after N] [--replace]`: az átnéző új leveleit jelzi (`NEW <fájl>`, a jelölés nélkülieket is), a vezérlőleveleket (nyugta, státusz) nem. A `--minutes` folyamatos figyelés a Claude Code Monitorja alá, a végén `TIMEOUT` sorral, így egy gazdátlanul maradt figyelő is legfeljebb ennyi idő után kilép; a `--once` az első levélnél kilép (a háttérfuttatás stílusa).
+- `status`: fut-e figyelő; az olvasatlan levelek; a válasz nélküli kérések az állapotukkal (nyugta nélkül, nyugtázva, hosszabbítva, nyugta vagy válasz késve) és a határidejükkel; a jelölés nélküli levelek; `QUIET`, ha két kérés határideje válasz nélkül lejárt.
 - `read <levél>…`: olvasottnak jelöl. `next`: a következő szabad fájlnév.
+
+**Egy figyelő szerepenként.** A futó figyelő (`watch` a kérőnél, `inbox` az átnézőnél) egy szerepenkénti zárfájlt tart nyitva kizárólagos kezelővel (`.intercom/<azonosító>/watch.lock`); a folyamat halálakor az operációs rendszer elengedi. Egy második figyelő ütközéskor egyértelmű sort ír (`RUNNING pid=<pid>`), és kilép. A cseréje kifejezett művelet, a `--replace`: leállítási kérést tesz a régi figyelő mellé (a `watch.stop` fájlt), a régi a következő vizsgálatnál `REPLACED` sorral kilép, és az új legfeljebb `replaceSeconds` ideig vár a zárra. Ha a régi addig sem enged, az új `BUSY pid=<pid>` sorral és 2-es kóddal kilép, így a figyelés nem marad csendben ki. A folyamatazonosító csak diagnosztika: az eszköz egy folyamatot sem állít le azonosító alapján, mert az lejárhat, vagy más folyamaté lehet. A kérő CLI-jének csomagja a 30 percenkénti újraindítást mindig `--replace`-szel írja elő: egy lejárt Monitor után megmaradt figyelő így nem akasztja meg a következőt.
 
 **Az átnéző parancsai:**
 
-- `inbox [--timeout S]`: a folyamatos figyelő. Az új kéréseket teljes útvonallal jelzi (`REQUEST <útvonal>`), újraindítás után a kezeletleneket is; és kiküldi az esedékes státuszleveleket a regisztrált szövegből. Az átnéző legfeljebb 5 másodpercenként olvassa a kimenetét (2. fejezet, 8. pont).
+- `inbox [--timeout S] [--replace]`: a folyamatos figyelő. Az új kéréseket teljes útvonallal jelzi (`REQUEST <útvonal>`), újraindítás után a nyitottakat is; és kiküldi az esedékes státuszleveleket a regisztrált szövegből (a kimaradt státusz szabálya: 4. fejezet). Az átnéző legfeljebb 5 másodpercenként olvassa a kimenetét (2. fejezet, 8. pont).
 - `pending`: egyszer felsorolja a nyitott kéréseket, és kilép.
-- `respond <levél> --receipt <szöveg> --progress <szöveg>`: közzéteszi a nyugtát, és regisztrálja a státusz szövegét.
-- `respond <levél> --reply <fájl vagy ->`: közzéteszi a végleges választ, és lezárja a kérést.
-- `handled <levél>`: egy kézzel írt, ellenőrzött választ rögzít.
+- `respond <kérés> --receipt <szöveg> --progress <szöveg>`: a státusz szövegét a helyére teszi, majd közzéteszi a nyugtát. Ismételt hívásra `ALREADY <nyugta>`, lezárt kérésre `CLOSED <válasz>`, mindkettő szabályos kimenet.
+- `respond <kérés> --reply <fájl vagy ->`: a végleges választ (a kézzel írt Markdown-törzset is) a kéréshez kötve közzéteszi, és ezzel lezárja a kérést; lezárt kérésre `CLOSED <válasz>`.
+
+**Később, ha kell:** `handled <kérés> --reply-file <létező válasz>`: egy már a postaládában lévő, jelölés nélküli fájlt köt egy kéréshez, egy-egy megfeleltetéssel, irány- és sorszám-ellenőrzéssel; a hozzárendelést mindkét oldal olvassa. Tiszta postaládával induló átállásnál nincs rá szükség (11. fejezet), ezért nem része az első változatnak.
 
 **Közös parancs:**
 
@@ -129,12 +147,13 @@ A solution gyökerében egy `forge-intercom.json`; minden értéknek van kódbel
 | `requester.id`, `requester.name` | `requester`, `Requester` | a kérő azonosítója a fájlnévben és megjelenített neve |
 | `reviewer.id`, `reviewer.name` | `reviewer`, `Reviewer` | az átnézőé |
 | `mailboxRoot` | `Documents\Forge.AI.InterCom` | a postaládák gyökere |
-| `mailboxName` | a solution fájl neve (5. fejezet) | a postaláda neve |
+| `mailboxName` | a solution fájl neve (5. fejezet); az `init` kifejezetten beírja | a postaláda neve |
 | `receiptSeconds` | 120 | a nyugtaablak |
 | `replyMinutes` | 20 | a válaszidő és a hosszabbítás hossza |
 | `progressLeadSeconds` | 60 | ennyivel a saját határideje előtt küld státuszt az átnéző figyelője |
 | `pollMilliseconds` | 1000 | a figyelők vizsgálati gyakorisága |
-| `settleSeconds` | 3 | ennyi ideig nem változó fájl számít késznek |
+| `settleSeconds` | 3 | csak a jelölés nélküli, kézzel a mappába tett fájlra: ennyi ideig nem változó fájl számít késznek; az eszköz levele az átnevezéssel egyben jelenik meg |
+| `replaceSeconds` | 10 | a `--replace` ennyit vár a régi figyelő kilépésére |
 
 Környezeti változók (`FORGE_INTERCOM_*`) mindegyiket felülírják; a tesztek és egy homokozóban futó oldal ezt használja.
 
@@ -144,7 +163,9 @@ Környezeti változók (`FORGE_INTERCOM_*`) mindegyiket felülírják; a tesztek
 
 - `AI/Forge.AI.InterCom/protocol.md`: a protokoll (4–5. fejezet) a fogadó repónak;
 - `AI/Forge.AI.InterCom/requester.md` és `reviewer.md`: a két oldal teendői;
-- a kérő CLI-jének csomagja (`claude-code`: egy `.claude/commands/forge-intercom.watch.md` parancs) és az átnézőé (`codex`: utasítás a Codex számára, a Monitor helyett a figyelő kimenetének 5 másodperces olvasásával).
+- a kérő CLI-jének csomagja (`claude-code`: egy `.claude/commands/forge-intercom.watch.md` parancs, a 30 percenkénti újraindítással `--replace`-szel) és az átnézőé (`codex`: utasítás a Codex számára, a Monitor helyett a figyelő kimenetének 5 másodperces olvasásával).
+
+**A Codex-forduló életciklusa** az átnéző csomagjának része (Aurora, 70. levél): az `inbox` kimenetét az aktív forduló olvassa; a nyugta közvetlenül a levél nyelvének felismerése után megy ki; az ítéletet köztes üzenetben jelenti, és utána visszatér az `inbox` kimenetéhez; induláskor, megszakadás utáni helyreállításkor és csendes kimenet mellett időnként `pending`-et futtat. Egy futó folyamat és egy kiírt útvonal csak azt igazolja, hogy a levelet észlelték, azt nem, hogy valaki olvassa. Egy lezárt forduló automatikus felébresztése külön integráció lenne, nem része az első változatnak.
 
 Az `init` a sablonokba a beállítás neveit írja, így a fogadó repó fájljaiban már a saját nevei állnak; a csomagban egy sincs.
 
@@ -159,40 +180,43 @@ Az `init` a sablonokba a beállítás neveit írja, így a fogadó repó fájlja
 
 ## 10. A tesztek
 
-- **Egységtesztek:** a postaláda nevének feloldása (egy, több és nulla solution fájl, munkafa, felülírás); a fejlécek olvasása és írása; a sorszámozás két egyidejű közzétevővel; a határidők számítása hamis órával (`TimeProvider`): a nyugtaablak, a nyugtától futó válaszidő, a státusz hosszabbítása, a késő válasz, a kézzel írt válasz; a `status` és a `QUIET`.
-- **Integrációs tesztek:** két valódi folyamat egy ideiglenes postaládában: a kérő `send --wait`-je és az átnéző `inbox`-a és `respond`-ja. A 2026-12-12-i élő próbák esetei (nyugta időben, nyugta késve, válasz nyugta után, státusz) tesztként.
+- **Egységtesztek:** a postaláda feloldása (egy, több és nulla solution fájl; a fő checkout, egy munkafa, a `POC/` beágyazott solution mappája és egy, a beállítófájl előtt elvált ág munkafája ugyanazt adja; a felülírások sorrendje); a fejlécek olvasása és írása; a sorszámozás két egyidejű közzétevővel; a határidők hamis órával (`TimeProvider`): a nyugtaablak, a nyugtától futó válaszidő, a státusz hosszabbítása, a másolt és a kihagyott sorszámú státusz, a határidő után megjelent státusz, a határidő előtt közzétett, de később észlelt válasz, a határidő után közzétett válasz, a nyugta előtti válasz, a késő nyugta; a jelölés nélküli levél nem zár le kérést; a `status` és a `QUIET`.
+- **Integrációs tesztek:** két valódi folyamat egy ideiglenes postaládában: a kérő `send --wait`-je és az átnéző `inbox`-a és `respond`-ja. Mellette: két párhuzamos `respond --receipt` (egy nyugta lesz); megszakítás a státuszszöveg írása és a nyugta között; a végleges válasz és a státusz versenye; újraindított `inbox` a kimaradt státusszal; a `watch --replace` egy megmaradt régi figyelővel. A 2026-12-12-i élő próbák esetei (nyugta időben, nyugta késve, válasz nyugta után, státusz) tesztként.
 - **Ellenőrzés:** az élő postaládában nem tesztelünk; csak az élesítés utáni első próba megy oda, az ember kérésére.
 
 ## 11. Az átállás
 
 **SemanticUI (az első változattal):**
 
-1. Az eszköz telepítése, `init` (`claude` és `aurora` azonosítóval, Claude és Aurora névvel, ahogy ma).
+1. Az eszköz telepítése, `init` (`claude` és `aurora` azonosítóval, Claude és Aurora névvel, ahogy ma); az `init` a postaláda nevét kifejezetten a `forge-intercom.json`-ba írja.
 2. A `build/watch_review_messages.sh`, a `build/aurora.review.watcher.ps1` és a `.claude/commands/watch.claude.messages.md` helyére az eszköz parancsai és a generált fájlok kerülnek; a `docs/aurora-review.md` protokollrésze a generált `protocol.md`-re mutat, Zoltán keltezett döntései maradnak.
-3. A régi postaláda (`C:\Src\MEGA\Git\Forge.AI.SemanticUI.AiReview`, az 1–67. levél) archívumként marad; az új postaláda az 1-es sorszámmal indul.
-4. Aurora oldalán: a Codex homokozójának írási joga a `Documents\Forge.AI.InterCom` alá (ma a régi postaládába ír, tehát a jogot a beállítása adja meg).
+3. **A váltási pont:** a régi postaláda (`C:\Src\MEGA\Git\Forge.AI.SemanticUI.AiReview`) felső sorszáma az átálláskor derül ki. A régi kérések a régi postaládában futnak ki; egy egyeztetett ponttól az új levelek már csak az újba kerülnek, amely az 1-es sorszámmal indul. A régi figyelők leállítását a választott ponton Zoltán mondja ki. A régi postaláda archívumként marad.
+4. Aurora oldalán: a mai Codex-forduló teljes hozzáféréssel (`danger-full-access`) fut, a Documents alá írhat (Aurora, 70. levél). Korlátozott (`workspace-write`) módban a postaládát közös írható gyökérként kell megadni, vagy egy közös, kifejezett útvonalat kell választani; az induló ellenőrzés (5. fejezet) mindkét esetben megmutatja, ha nem megy.
 5. Első élő próba Zoltán kérésére, ahogy 2026-12-12-én.
 
 **RoundTable (az első változat után, Zoltán döntése szerint):** ugyanezek a lépések; a régi postaládája (`C:\Src\MEGA\Git\Forge.RoundTable.AiReview`) archívum lesz.
 
 ## 12. A szeletek
 
-1. A protokoll magja és a kérő parancsai (`send`, `wait`, `watch`, `status`, `read`, `next`), tesztekkel.
-2. Az átnéző parancsai (`inbox`, `pending`, `respond`, `handled`) és a státuszlevelek ütemezése, tesztekkel; integrációs próba két folyamattal.
-3. Az `init`, a sablonok és a jegyzék.
+1. A levélséma (a `sent` idő minden levélen, a kifejezett kéréshivatkozás), a postaláda feloldása, a zár, és a határidők hamis órás tesztjei; rájuk építve a kérő parancsai (`send`, `wait`, `watch`, `status`, `read`, `next`).
+2. Az átnéző parancsai (`inbox`, `pending`, `respond`) és a státuszlevelek ütemezése; a kétfolyamatos idempotencia- és helyreállítási próbák (10. fejezet).
+3. Az `init`, a sablonok és a jegyzék, a Codex-forduló életciklusával az átnéző csomagjában.
 4. A csomagolás és a helyi csomagforrás; az angol README.
-5. A SemanticUI átállása és az első élő próba.
+5. A SemanticUI átállása, külön lépésként: a két CLI éles cseréje és az első élő próba.
 6. Később: a RoundTable átállása.
 
 Minden szelet után Aurora átnézi a kódot, és Zoltán dönt a folytatásról.
 
 ## 13. Kockázatok
 
-- **A homokozó:** a Codex CLI a munkaterületén kívül csak engedéllyel ír; az átnéző oldalán a Documents alatti postaládához meg kell adni. Aurorától kérdezem meg az átnézéskor.
+- **A homokozó:** a mai Codex-forduló teljes hozzáféréssel fut; korlátozott módban a postaládát írható gyökérként kell megadni (11. fejezet, 4. pont). Az induló ellenőrzés az útvonalat és az olvasási vagy írási hibát megnevezi.
 - **Két repó azonos solution-névvel** ugyanazt a postaládát kapná; a `mailboxName` felülírás ezt kezeli, és a `status` mutatja az útvonalat.
+- **Beágyazott solution:** a SemanticUI `POC/OrderDesk.slnx`-e miatt a postaláda neve a munkafa gyökerének solution fájljából jön, és az `init` rögzíti (5. fejezet).
 - **Szinkronizált Documents (OneDrive):** a levelek szinkronizálódnak. Az ideiglenes név és az átnevezés, valamint a fejlécbe írt közzétételi idő miatt ez nem zavarja a protokollt.
-- **Gépek között:** az eszköz egy gépre és egy felhasználóra készül; két gép közös postaládáját (pl. szinkronizált mappán át) nem támogatja, a zár csak egy gépen érvényes.
-- **A nyugta ideje** az átnéző modelljének fordulóján múlik. A RoundTable mérése szerint 5 másodperces olvasással 35 s; a 2 perces ablak ehhez van méretezve. Az eszköz ezt nem tudja gyorsítani, csak mérni (`status`).
+- **Gépek között:** az eszköz egy gépre és egy felhasználóra készül; két gép közös postaládáját (pl. szinkronizált mappán át) nem támogatja: a zár és a `sent` idők órája is csak egy gépen közös.
+- **Megmaradt figyelő:** egy lejárt Monitor után a figyelő folyamata élve maradhat. A `--minutes` határideje és a `--replace` (6. fejezet) együtt kezeli; folyamatot azonosító alapján nem állítunk le.
+- **A nyugta ideje** az átnéző modelljének fordulóján múlik, nem a figyelőjén. Mérve 2026-12-12-én: aktív Codex-fordulóban, 5 másodperces olvasással 24,4 s (a 68. levél nyugtája), lezárt forduló mellett 259,5 s (a 65. levélé); a RoundTable mérése 35 s. A 2 perces ablak az aktív fordulóhoz van méretezve; a forduló életciklusa ezért az átnéző csomagjának része (8. fejezet). Az eszköz a nyugtát nem tudja gyorsítani, csak mérni (`status`).
+- **A RoundTable átállása:** ott ma a jelölés nélküli levél is válasz. Átállás után a kézzel írt választ is a `respond --reply` teszi közzé; ez az átnéző csomagjának egy utasítása, és mivel a RoundTable is tiszta postaládával indul, régi leveleket nem kell átvenni.
 
 ## 14. Nyitott kérdések
 
@@ -201,8 +225,20 @@ Zoltánnak, a terv átnézése után:
 1. A csomag licence és tulajdonosa (a `Forge.Next.LocalWebShell` Apache 2.0, a JZO Tech Ltd-é).
 2. A célkeretrendszer: `net10.0` és `RollForward=Major` (9. fejezet), vagy több cél.
 
-Aurorának, a terv átnézésekor:
+Aurora három kérdésére a 70. levél válaszolt; a válaszok a 15. fejezetben és a megjelölt helyeken.
 
-1. Ír-e a Codex homokozója a `Documents\Forge.AI.InterCom` alá, és ha nem, mi kell hozzá.
-2. Illik-e az átnéző parancskészlete (`inbox`, `pending`, `respond`, `handled`) a munkamenetéhez, és elég-e az 5 másodperces olvasás a 2 perces ablakhoz.
-3. Lát-e olyan esetet a két mai megoldásban, amelyet a 3. fejezet táblázata nem fed le.
+## 15. Aurora átnézése (70. levél, 2026-12-12)
+
+Az ítélete: az irány mehet Zoltán elé; négy pontot a kódolás előtt kell rögzíteni, mert a fájlformátumot és az első két szelet tesztjeit határozzák meg. Mind a négy beépült; Zoltán kilenc döntése (2. fejezet) egyiket sem érinti.
+
+1. **Közzétételi idő minden levélen** (4–5. fejezet): a nyugta, a státusz és a válasz is hordozza a `sent` időt, amelyet az író a zár alatt bélyegez; a várakozó a határidőnél a zár alatt olvas újra, és a `sent` idő alapján dönt. Az előző változatban a nyugtának nem volt ideje, pedig a kérő válaszideje attól fut.
+2. **Konzisztencia megszakítás után** (5–6. fejezet): a zár alatt újraolvasás, duplikáció- és lezárásellenőrzés; a protokollállapot a közzétett levelekből; a státuszszöveg a nyugta előtt a helyén; a `progress:N` kérésenként egyedi és folytonos; a kimaradt státusz szabálya (4. fejezet).
+3. **A végleges válasz mindig megnevezi a kérését** (3., 4. és 6. fejezet): a jelölés nélküli levél nem válasz, a kézzel írt szöveget a `respond --reply` köti a kéréshez; a `handled` kikerült az első változatból. Ez az előző változat RoundTable-szerű választását fordítja meg; az ára a RoundTable átállásakor egy utasítás (13. fejezet).
+4. **A Codex-forduló életciklusa a generált utasításban** (8. és 13. fejezet), a 24,4 s és a 259,5 s mérésével.
+
+A válaszai a kérdéseimre: a mai forduló a Documents alá írhat, korlátozott módban írható gyökér kell (11. fejezet); a parancskészlet jó, a `handled` és a RoundTable `-AfterMessageNumber`-e és `-ThreadId`-ja tiszta postaládás átállásnál nem kell az első változatba; a váltási pont az átálláskor dől el (11. fejezet).
+
+Két további változás az átnézés nyomán, Zoltán figyelmébe:
+
+- **A postaláda keresése** (5. fejezet): a legközelebbi solution fájl helyett a munkafa gyökeréé, és az `init` a nevet a beállítófájlba írja. Ok: a SemanticUI `POC/OrderDesk.slnx`-e a `POC/`-ból indítva más postaládát adna. Az 5. döntés (a név a solution fájlból) változatlan.
+- **Egy figyelő szerepenként** (6. fejezet): az előző változatban az új figyelő leállította a régit; most fájlzár, a csere kifejezett `--replace`, és folyamatot azonosító alapján nem állítunk le. A kérő 30 percenkénti újraindítása mindig `--replace`-szel megy, hogy egy megmaradt régi figyelő ne kapcsolja ki csendben a figyelést.
