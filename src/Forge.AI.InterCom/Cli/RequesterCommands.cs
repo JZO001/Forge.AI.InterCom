@@ -214,6 +214,12 @@ internal static class RequesterCommands
     private static async Task<int> WatchAsync(Arguments arguments, Session session, CancellationToken cancellationToken)
     {
         var minutes = arguments.Number("minutes") ?? 30;
+        if (minutes > Settings.MaxDuration.TotalMinutes)
+        {
+            throw InterComException.WrongCall(string.Create(CultureInfo.InvariantCulture,
+                $"--minutes {minutes}: at most {Settings.MaxDuration.TotalMinutes} (7 days)."));
+        }
+
         var once = arguments.Flag("once");
         var replace = arguments.Flag("replace");
         var afterText = arguments.Value("after");

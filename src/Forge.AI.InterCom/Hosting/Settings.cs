@@ -16,6 +16,10 @@ internal sealed record Settings
 {
     public const string FileName = "forge-intercom.json";
 
+    /// <summary>The longest time any setting or option may name: far beyond every use, and far from an
+    /// overflow.</summary>
+    public static readonly TimeSpan MaxDuration = TimeSpan.FromDays(7);
+
     public Participant Requester { get; init; } = new("requester", "Requester");
 
     public Participant Reviewer { get; init; } = new("reviewer", "Reviewer");
@@ -72,7 +76,7 @@ internal sealed record Settings
             ReplyMinutes = Number(environment, "FORGE_INTERCOM_REPLY_MINUTES", settings.ReplyMinutes),
             ProgressLeadSeconds = Number(environment, "FORGE_INTERCOM_PROGRESS_LEAD_SECONDS",
                 settings.ProgressLeadSeconds),
-            PollMilliseconds = (int)Number(environment, "FORGE_INTERCOM_POLL_MILLISECONDS", settings.PollMilliseconds),
+            PollMilliseconds = Integer(environment, "FORGE_INTERCOM_POLL_MILLISECONDS", settings.PollMilliseconds),
             SettleSeconds = Number(environment, "FORGE_INTERCOM_SETTLE_SECONDS", settings.SettleSeconds),
             ReplaceSeconds = Number(environment, "FORGE_INTERCOM_REPLACE_SECONDS", settings.ReplaceSeconds),
             StuckSeconds = Number(environment, "FORGE_INTERCOM_STUCK_SECONDS", settings.StuckSeconds),
@@ -98,17 +102,37 @@ internal sealed record Settings
             throw InterComException.WrongCall($"The requester and the reviewer have the same id: '{Requester.Id}'.");
         }
 
-        if (ReceiptSeconds <= 0 || ReplyMinutes <= 0 || ProgressLeadSeconds < 0 || PollMilliseconds < 1 ||
-            SettleSeconds < 0 || ReplaceSeconds <= 0 || StuckSeconds <= 0)
+        // Checked as numbers, before any becomes a TimeSpan: NaN passes every comparison, and a huge value overflows.
+        var times = new (string Name, double Seconds, bool ZeroAllowed)[]
         {
-            throw InterComException.WrongCall(
-                "A time setting is out of range: receiptSeconds, replyMinutes, pollMilliseconds, replaceSeconds and " +
-                "stuckSeconds must be positive, progressLeadSeconds and settleSeconds must not be negative.");
+            ("receiptSeconds", ReceiptSeconds, false),
+            ("replyMinutes", ReplyMinutes * 60, false),
+            ("progressLeadSeconds", ProgressLeadSeconds, true),
+            ("pollMilliseconds", PollMilliseconds / 1000.0, false),
+            ("settleSeconds", SettleSeconds, true),
+            ("replaceSeconds", ReplaceSeconds, false),
+            ("stuckSeconds", StuckSeconds, false),
+        };
+        foreach (var (name, seconds, zeroAllowed) in times)
+        {
+            if (!double.IsFinite(seconds) || (zeroAllowed ? seconds < 0 : seconds <= 0) ||
+                seconds > MaxDuration.TotalSeconds)
+            {
+                throw InterComException.WrongCall(
+                    $"{name} is out of range: a {(zeroAllowed ? "non-negative" : "positive")} number, at most " +
+                    $"{MaxDuration.TotalDays.ToString(CultureInfo.InvariantCulture)} days.");
+            }
         }
 
-        if (TimeSpan.FromSeconds(ProgressLeadSeconds) >= TimeSpan.FromMinutes(ReplyMinutes))
+        if (ProgressLeadSeconds >= ReplyMinutes * 60)
         {
             throw InterComException.WrongCall("progressLeadSeconds must be shorter than replyMinutes.");
+        }
+
+        if (ReplaceSeconds * 1000 < 2.0 * PollMilliseconds)
+        {
+            throw InterComException.WrongCall("replaceSeconds must be at least two polls (pollMilliseconds) long: " +
+                "the running watcher looks for a replace request once per poll.");
         }
     }
 
@@ -159,6 +183,19 @@ internal sealed record Settings
         return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
             ? number
             : throw InterComException.WrongCall($"{name}='{value}' is not a number (use a dot for decimals).");
+    }
+
+    private static int Integer(Func<string, string?> environment, string name, int fallback)
+    {
+        var value = environment(name);
+        if (value is null)
+        {
+            return fallback;
+        }
+
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
+            ? number
+            : throw InterComException.WrongCall($"{name}='{value}' is not a whole number.");
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()

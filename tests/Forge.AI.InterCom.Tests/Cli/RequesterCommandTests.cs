@@ -1,3 +1,4 @@
+using Forge.AI.InterCom.Cli;
 using Forge.AI.InterCom.Hosting;
 using Forge.AI.InterCom.Protocol;
 using static Forge.AI.InterCom.Tests.Letters;
@@ -73,13 +74,38 @@ public sealed class RequesterCommandTests : IDisposable
     [InlineData("send - --bogus")]
     [InlineData("wait")]
     [InlineData("watch --minutes x")]
+    [InlineData("watch --minutes NaN")]
+    [InlineData("watch --minutes Infinity")]
+    [InlineData("watch --minutes 1e300")]
+    [InlineData("watch --minutes 10081")]
     [InlineData("frobnicate")]
-    public async Task AWrongCall_ShouldExitOneWithAnErrorLine(string arguments)
+    public async Task AWrongCall_ShouldExitOneWithOneErrorLine(string arguments)
     {
         var (code, lines) = await _tool.RunAsync(arguments);
 
         code.ShouldBe(ExitCodes.WrongCall);
-        lines[0].ShouldStartWith("ERROR ");
+        lines.Single().ShouldStartWith("ERROR ");
+    }
+
+    [Fact]
+    public async Task AnUnexpectedFault_ShouldStillBeOneLineAndExitTwo()
+    {
+        var output = new SynchronizedLines();
+        var context = new ToolContext(_tool.StartDirectory,
+            name => name == "FORGE_INTERCOM_MAILBOX" ? _box : null, _tool.DocumentsFolder, _clock,
+            new FaultyReader(), output);
+
+        var code = await CommandLine.RunAsync(["send", "-"], context, CancellationToken.None);
+
+        code.ShouldBe(ExitCodes.Unusable);
+        output.Lines.Single().ShouldBe("ERROR unexpected InvalidOperationException: first line second line");
+    }
+
+    /// <summary>A standard input that fails with a message of two lines.</summary>
+    private sealed class FaultyReader : TextReader
+    {
+        public override Task<string> ReadToEndAsync(CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("first line\nsecond line");
     }
 
     [Fact]

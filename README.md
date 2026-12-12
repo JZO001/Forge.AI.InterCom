@@ -55,7 +55,7 @@ Every command writes one event per line with a fixed prefix (`SENT`, `WAITING`, 
 | `replaceSeconds` | 10 | `FORGE_INTERCOM_REPLACE_SECONDS` |
 | `stuckSeconds` | 30 | `FORGE_INTERCOM_STUCK_SECONDS` |
 
-Numbers use a dot for decimals, whatever the machine's culture.
+Numbers use a dot for decimals, whatever the machine's culture. Every time is a finite number of at most 7 days; `pollMilliseconds` is a whole number, and `replaceSeconds` is at least two polls long. A value out of range is a wrong call.
 
 ## Licence
 

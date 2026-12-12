@@ -162,6 +162,8 @@ A solution gyökerében egy `forge-intercom.json`; minden értéknek van kódbel
 
 Környezeti változók (`FORGE_INTERCOM_*`) mindegyiket felülírják; a tesztek és egy homokozóban futó oldal ezt használja.
 
+Minden idő véges szám, legfeljebb 7 nap (a `watch --minutes` is); a `pollMilliseconds` egész szám; a `replaceSeconds` legalább két vizsgálatnyi (`pollMilliseconds`), mert a futó figyelő vizsgálatonként egyszer néz rá a leállítási kérésre. A tartományon kívüli érték rossz hívás (1-es kód); a `NaN` és a túl nagy szám korábban kivételként, veremnyomattal szökött ki (a Fable-átnézés, 2026-12-12).
+
 ## 8. Mi kerül a csomagba, és mi marad a repóban
 
 **A csomagban:** az eszköz, és angol, név nélküli sablonok, beágyazott erőforrásként:

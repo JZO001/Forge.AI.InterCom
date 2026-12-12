@@ -90,9 +90,10 @@ internal sealed class Arguments
             return null;
         }
 
-        return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && number > 0
-            ? number
-            : throw InterComException.WrongCall($"--{name} {value}: a positive number is expected.");
+        return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) &&
+            double.IsFinite(number) && number > 0
+                ? number
+                : throw InterComException.WrongCall($"--{name} {value}: a positive number is expected.");
     }
 
     /// <summary>Fails on an option the command did not ask for, or on a wrong number of positional arguments.</summary>

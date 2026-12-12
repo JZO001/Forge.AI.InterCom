@@ -79,12 +79,43 @@ public sealed class SettingsTests : IDisposable
     [InlineData("FORGE_INTERCOM_RECEIPT_SECONDS", "0")]
     [InlineData("FORGE_INTERCOM_REPLY_MINUTES", "0,5")]
     [InlineData("FORGE_INTERCOM_PROGRESS_LEAD_SECONDS", "1200")]
+    [InlineData("FORGE_INTERCOM_RECEIPT_SECONDS", "NaN")]
+    [InlineData("FORGE_INTERCOM_REPLY_MINUTES", "NaN")]
+    [InlineData("FORGE_INTERCOM_REPLY_MINUTES", "Infinity")]
+    [InlineData("FORGE_INTERCOM_REPLY_MINUTES", "1e300")]
+    [InlineData("FORGE_INTERCOM_STUCK_SECONDS", "-Infinity")]
+    [InlineData("FORGE_INTERCOM_SETTLE_SECONDS", "NaN")]
+    [InlineData("FORGE_INTERCOM_REPLACE_SECONDS", "1e400")]
+    [InlineData("FORGE_INTERCOM_POLL_MILLISECONDS", "1e300")]
+    [InlineData("FORGE_INTERCOM_POLL_MILLISECONDS", "1.5")]
+    [InlineData("FORGE_INTERCOM_REPLACE_SECONDS", "1")]
     public void AnInvalidValue_ShouldBeAWrongCall(string name, string value)
     {
         var exception = Should.Throw<InterComException>(() =>
             Settings.Load(null, Environment(new() { [name] = value })));
 
         exception.ExitCode.ShouldBe(ExitCodes.WrongCall);
+    }
+
+    [Fact]
+    public void AReplaceOfTwoPolls_ShouldBeEnough()
+    {
+        var settings = Settings.Load(null, Environment(new()
+        {
+            ["FORGE_INTERCOM_REPLACE_SECONDS"] = "2",
+            ["FORGE_INTERCOM_POLL_MILLISECONDS"] = "1000",
+        }));
+
+        settings.Replace.ShouldBe(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public void ANonFiniteNumberInTheFile_ShouldBeAWrongCall()
+    {
+        var file = _temp.WriteFile("forge-intercom.json", """{ "stuckSeconds": 1e400 }""");
+
+        Should.Throw<InterComException>(() => Settings.Load(file, Environment([]))).ExitCode
+            .ShouldBe(ExitCodes.WrongCall);
     }
 
     [Fact]

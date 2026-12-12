@@ -41,12 +41,13 @@ internal static class CommandLine
                 "send" or "wait" or "watch" or "status" or "read" or "next" =>
                     await RequesterCommands.RunAsync(arguments, Session.OpenAsRequester(context, root, asId),
                         cancellationToken).ConfigureAwait(false),
-                _ => throw InterComException.WrongCall($"Unknown command '{arguments.Command}'.\n{Usage}"),
+                _ => throw InterComException.WrongCall(
+                    $"Unknown command '{arguments.Command}'. 'forge-intercom help' lists the commands."),
             };
         }
         catch (InterComException exception)
         {
-            Output.Line(context.Out, $"{exception.Prefix} {exception.Message}");
+            Output.Line(context.Out, $"{exception.Prefix} {OneLine(exception.Message)}");
             return exception.ExitCode;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -56,8 +57,16 @@ internal static class CommandLine
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            Output.Line(context.Out, $"MAILBOX-ERROR {exception.Message}");
+            Output.Line(context.Out, $"MAILBOX-ERROR {OneLine(exception.Message)}");
+            return ExitCodes.Unusable;
+        }
+        catch (Exception exception)
+        {
+            // The output contract holds for a fault too: one line, never a stack trace.
+            Output.Line(context.Out, $"ERROR unexpected {exception.GetType().Name}: {OneLine(exception.Message)}");
             return ExitCodes.Unusable;
         }
     }
+
+    private static string OneLine(string message) => message.ReplaceLineEndings(" ");
 }
