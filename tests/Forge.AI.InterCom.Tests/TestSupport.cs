@@ -1,0 +1,212 @@
+using System.Globalization;
+using System.Text;
+using Forge.AI.InterCom.Cli;
+using Forge.AI.InterCom.Hosting;
+using Forge.AI.InterCom.Protocol;
+
+namespace Forge.AI.InterCom.Tests;
+
+/// <summary>A unique temporary folder, removed at the end. No test touches the real Documents folder.</summary>
+internal sealed class TempFolder : IDisposable
+{
+    public TempFolder()
+    {
+        Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "forge-intercom-tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path);
+    }
+
+    public string Path { get; }
+
+    public string Combine(params string[] parts) => System.IO.Path.Combine([Path, .. parts]);
+
+    public string CreateFolder(params string[] parts)
+    {
+        var folder = Combine(parts);
+        Directory.CreateDirectory(folder);
+        return folder;
+    }
+
+    public string WriteFile(string relative, string content)
+    {
+        var file = Combine(relative.Split('/'));
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, content);
+        return file;
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(Path, recursive: true);
+        }
+        catch (IOException)
+        {
+            // A watcher of a test may still hold a file for a moment; the folder is under the temp folder.
+        }
+    }
+}
+
+/// <summary>A clock that stands still unless a test moves it; for the pure protocol functions and the stamps.</summary>
+internal sealed class ManualClock : TimeProvider
+{
+    public ManualClock(DateTimeOffset now) => Now = now;
+
+    public DateTimeOffset Now { get; set; }
+
+    public override DateTimeOffset GetUtcNow() => Now;
+}
+
+/// <summary>Builds letters in memory for the pure protocol tests.</summary>
+internal static class Letters
+{
+    public static readonly DateTimeOffset T0 = new(2026, 12, 12, 10, 0, 0, TimeSpan.Zero);
+
+    public static DateTimeOffset At(double minutes) => T0 + TimeSpan.FromMinutes(minutes);
+
+    public static Letter Request(int number, DateTimeOffset sent) =>
+        Make(number, "requester", "reviewer", LetterHeader.ForRequest(sent));
+
+    public static Letter Receipt(int number, Letter request, DateTimeOffset sent) =>
+        Make(number, "reviewer", "requester", LetterHeader.ForReceipt(request.Name, sent));
+
+    public static Letter Progress(int number, Letter request, int progress, DateTimeOffset sent) =>
+        Make(number, "reviewer", "requester", LetterHeader.ForProgress(request.Name, progress, sent));
+
+    public static Letter Reply(int number, Letter request, DateTimeOffset sent) =>
+        Make(number, "reviewer", "requester", LetterHeader.ForReply(request.Name, sent));
+
+    public static Letter Unmarked(int number) =>
+        new(new LetterName(number, "reviewer", "requester"), null, $"{number:00}_reviewer_to_requester.md");
+
+    private static Letter Make(int number, string from, string to, LetterHeader header)
+    {
+        var name = new LetterName(number, from, to);
+        return new Letter(name, header, name.FileName);
+    }
+}
+
+/// <summary>Runs the tool in this process against a temporary mailbox, with its own environment and output.</summary>
+internal sealed class ToolRunner
+{
+    private readonly Dictionary<string, string?> _environment = new(StringComparer.Ordinal);
+
+    public ToolRunner(string startDirectory, string documentsFolder, TimeProvider? time = null)
+    {
+        StartDirectory = startDirectory;
+        DocumentsFolder = documentsFolder;
+        Time = time ?? TimeProvider.System;
+    }
+
+    public string StartDirectory { get; set; }
+
+    public string DocumentsFolder { get; }
+
+    public TimeProvider Time { get; }
+
+    public string Input { get; set; } = string.Empty;
+
+    public ToolRunner With(string name, string? value)
+    {
+        _environment[name] = value;
+        return this;
+    }
+
+    public async Task<(int ExitCode, IReadOnlyList<string> Lines)> RunAsync(
+        string arguments, CancellationToken cancellationToken = default)
+    {
+        var output = new SynchronizedLines();
+        var context = new ToolContext(StartDirectory, name => _environment.GetValueOrDefault(name),
+            DocumentsFolder, Time, new StringReader(Input), output);
+        var code = await CommandLine.RunAsync(Split(arguments), context, cancellationToken);
+        return (code, output.Lines);
+    }
+
+    /// <summary>Starts a long-running command and gives its output as it grows.</summary>
+    public (Task<int> Run, SynchronizedLines Output) Start(string arguments, CancellationToken cancellationToken)
+    {
+        var output = new SynchronizedLines();
+        var context = new ToolContext(StartDirectory, name => _environment.GetValueOrDefault(name),
+            DocumentsFolder, Time, new StringReader(Input), output);
+        var run = Task.Run(() => CommandLine.RunAsync(Split(arguments), context, cancellationToken),
+            cancellationToken);
+        return (run, output);
+    }
+
+    private static string[] Split(string arguments) =>
+        arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+}
+
+/// <summary>A writer that collects whole lines, readable from another thread while the tool writes.</summary>
+internal sealed class SynchronizedLines : TextWriter
+{
+    private readonly object _gate = new();
+    private readonly StringBuilder _buffer = new();
+
+    public override Encoding Encoding => Encoding.UTF8;
+
+    public IReadOnlyList<string> Lines
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _buffer.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(line => line.TrimEnd('\r')).ToList();
+            }
+        }
+    }
+
+    public override void Write(char value)
+    {
+        lock (_gate)
+        {
+            _buffer.Append(value);
+        }
+    }
+
+    public override void Write(string? value)
+    {
+        lock (_gate)
+        {
+            _buffer.Append(value);
+        }
+    }
+
+    /// <summary>Waits until a line starts with the prefix; fails the test after the timeout.</summary>
+    public async Task<string> WaitForAsync(string prefix, TimeSpan timeout)
+    {
+        var until = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < until)
+        {
+            var line = Lines.FirstOrDefault(candidate => candidate.StartsWith(prefix, StringComparison.Ordinal));
+            if (line is not null)
+            {
+                return line;
+            }
+
+            await Task.Delay(20);
+        }
+
+        throw new TimeoutException(
+            $"No line starting with '{prefix}' in {timeout}. Lines:\n{string.Join('\n', Lines)}");
+    }
+}
+
+/// <summary>Writes letters into a real mailbox folder, as the reviewer's side would publish them.</summary>
+internal static class MailboxFiles
+{
+    public static string Publish(string mailbox, int number, string from, string to, LetterHeader? header,
+        string body = "# A letter\n")
+    {
+        var name = new LetterName(number, from, to).FileName;
+        Directory.CreateDirectory(mailbox);
+        var path = Path.Combine(mailbox, name);
+        File.WriteAllText(path, (header is null ? string.Empty : header.Format() + "\n\n") + body);
+        return name;
+    }
+
+    public static string Stamp(DateTimeOffset moment) =>
+        moment.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+}

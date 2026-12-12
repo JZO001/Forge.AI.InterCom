@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <RollForward>Major</RollForward>
+    <RootNamespace>Forge.AI.InterCom</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>forge-intercom</ToolCommandName>
+    <PackageId>Forge.AI.InterCom</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>JZO Tech Ltd</Authors>
+    <Title>Forge.AI.InterCom: letters between two AI agents in a shared mailbox.</Title>
+    <Description>A .NET tool for a requester and a reviewer AI agent that exchange letters in a shared local mailbox: the requester sends a plan or a finished change, the reviewer acknowledges it, reports progress and answers, and every deadline is decided by the publish time in the letters.</Description>
+    <PackageTags>AI;agents;review;mailbox;Claude Code;Codex</PackageTags>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageIcon>logo.png</PackageIcon>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageOutputPath>../../artifacts/</PackageOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../logo.png" Pack="true" Visible="false" PackagePath="" />
+    <None Include="../../README.md" Pack="true" Visible="false" PackagePath="" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Forge.AI.InterCom.Tests" />
+  </ItemGroup>
+
+</Project>

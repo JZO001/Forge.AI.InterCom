@@ -1,0 +1,349 @@
+using System.Globalization;
+using Forge.AI.InterCom.Hosting;
+using Forge.AI.InterCom.Protocol;
+
+namespace Forge.AI.InterCom.Cli;
+
+/// <summary>The requester's commands: send, wait, watch, status, read, next (plan, chapter 6).</summary>
+internal static class RequesterCommands
+{
+    public static Task<int> RunAsync(Arguments arguments, Session session, CancellationToken cancellationToken) =>
+        arguments.Command switch
+        {
+            "send" => SendAsync(arguments, session, cancellationToken),
+            "wait" => WaitCommandAsync(arguments, session, cancellationToken),
+            "watch" => WatchAsync(arguments, session, cancellationToken),
+            "status" => Task.FromResult(Status(arguments, session)),
+            "read" => Task.FromResult(Read(arguments, session)),
+            "next" => Task.FromResult(Next(arguments, session)),
+            _ => throw InterComException.WrongCall($"Unknown command '{arguments.Command}'."),
+        };
+
+    private static async Task<int> SendAsync(Arguments arguments, Session session, CancellationToken cancellationToken)
+    {
+        var wait = arguments.Flag("wait");
+        arguments.Done(1, 1, "send <draft | -> [--wait]");
+        var draft = arguments.Positional[0];
+        string body;
+        if (draft == "-")
+        {
+            body = await session.Context.In.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            var path = Path.GetFullPath(draft, session.Context.StartDirectory);
+            body = File.Exists(path)
+                ? await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)
+                : throw InterComException.WrongCall($"No draft at {path}.");
+        }
+
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            throw InterComException.WrongCall("The draft is empty.");
+        }
+
+        session.Mailbox.EnsureUsable();
+        Letter letter;
+        using (var held = await session.Mailbox.LockAsync(cancellationToken).ConfigureAwait(false))
+        {
+            letter = session.Mailbox.Publish(held, session.Me.Id, session.Other.Id, LetterHeader.ForRequest, body);
+        }
+
+        session.Line($"SENT {letter.FileName} sent={Output.Time(letter.Header!.Sent)}");
+        return wait
+            ? await WaitAsync(session, letter.FileName, cancellationToken).ConfigureAwait(false)
+            : ExitCodes.Done;
+    }
+
+    private static Task<int> WaitCommandAsync(Arguments arguments, Session session, CancellationToken cancellationToken)
+    {
+        arguments.Done(1, 1, "wait <request>");
+        return WaitAsync(session, arguments.Positional[0], cancellationToken);
+    }
+
+    /// <summary>
+    /// Waits for a request's answer: a WAITING line at once, and one line at the end: REPLY, NO-RECEIPT or NO-REPLY.
+    /// RECEIPT and PROGRESS lines come as the letters appear, ALSO for other letters of the reviewer meanwhile. The
+    /// decision rests on the publish times only (<see cref="RequestState.Decide"/>); before a negative one the mailbox
+    /// is read again under the publish lock, so every letter published before the deadline is seen.
+    /// </summary>
+    private static async Task<int> WaitAsync(Session session, string requestName, CancellationToken cancellationToken)
+    {
+        var mailbox = session.Mailbox;
+        var letters = mailbox.ReadLetters();
+        var request = letters.FirstOrDefault(letter => letter.FileName == requestName) ??
+            throw InterComException.WrongCall($"No letter {requestName} in {mailbox.Path}.");
+        if (!session.IsMyRequest(request))
+        {
+            throw InterComException.WrongCall(
+                $"{requestName} is not a request of '{session.Me.Id}' to '{session.Other.Id}'.");
+        }
+
+        var atStart = letters.Select(letter => letter.FileName).ToHashSet(StringComparer.Ordinal);
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+        session.Line($"WAITING {requestName}");
+        while (true)
+        {
+            var state = RequestState.Evaluate(request, letters, session.Times);
+            Report(session, state, letters, atStart, reported);
+            var decision = state.Decide(session.Context.Time.GetUtcNow());
+            if (decision is WaitDecision.NoReceipt or WaitDecision.NoReply && letters.All(letter => !letter.Unreadable))
+            {
+                using (await mailbox.LockAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    letters = mailbox.ReadLetters();
+                }
+
+                state = RequestState.Evaluate(request, letters, session.Times);
+                Report(session, state, letters, atStart, reported);
+                decision = state.Decide(session.Context.Time.GetUtcNow());
+                if (letters.Any(letter => letter.Unreadable))
+                {
+                    decision = decision == WaitDecision.Reply ? decision : WaitDecision.Pending;
+                }
+            }
+            else if (decision != WaitDecision.Reply)
+            {
+                decision = WaitDecision.Pending;
+            }
+
+            switch (decision)
+            {
+                case WaitDecision.Reply:
+                    session.Line($"REPLY {state.Reply!.FileName}");
+                    return ExitCodes.Done;
+                case WaitDecision.NoReceipt:
+                    session.Line($"NO-RECEIPT {requestName}: neither a receipt nor an answer by " +
+                        $"{Output.Time(state.ReceiptWindowEnd)}, so the reviewer is not on the line");
+                    return ExitCodes.Done;
+                case WaitDecision.NoReply:
+                    session.Line($"NO-REPLY {requestName}: no answer by {Output.Time(state.Deadline)}");
+                    return ExitCodes.Done;
+            }
+
+            await Task.Delay(session.Settings.Poll, session.Context.Time, cancellationToken).ConfigureAwait(false);
+            letters = mailbox.ReadLetters();
+        }
+    }
+
+    private static void Report(Session session, RequestState state, IReadOnlyList<Letter> letters,
+        HashSet<string> atStart, HashSet<string> reported)
+    {
+        if (state.Receipt is { } receipt && reported.Add(receipt.FileName))
+        {
+            var late = state.ReceiptLate ? " (late)" : string.Empty;
+            session.Line($"RECEIPT {receipt.FileName} sent={Output.Time(receipt.Header!.Sent)}{late}");
+        }
+
+        for (var index = 0; index < state.Progress.Count; index++)
+        {
+            var progress = state.Progress[index];
+            if (reported.Add(progress.FileName))
+            {
+                session.Line($"PROGRESS {progress.FileName} until {Output.Time(state.DeadlineAfter(index + 1))}");
+            }
+        }
+
+        foreach (var letter in letters.Where(letter => !atStart.Contains(letter.FileName) &&
+                     session.IsReadable(letter) && letter.Header?.Request != state.Request.FileName))
+        {
+            if (reported.Add(letter.FileName))
+            {
+                session.Line($"ALSO {letter.FileName}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reports the reviewer's new final answers and unmarked letters, once each, until the time is up (TIMEOUT), the
+    /// first one with <c>--once</c>, or a <c>--replace</c> that names this watcher (REPLACED). Letters that were
+    /// unread when it started are reported in its first round. An unmarked letter is reported once it has stopped
+    /// changing for <c>settleSeconds</c>; a marked one appears whole, by a rename.
+    /// </summary>
+    private static async Task<int> WatchAsync(Arguments arguments, Session session, CancellationToken cancellationToken)
+    {
+        var minutes = arguments.Number("minutes") ?? 30;
+        var once = arguments.Flag("once");
+        var replace = arguments.Flag("replace");
+        var afterText = arguments.Value("after");
+        var after = 0;
+        if (afterText is not null &&
+            !int.TryParse(afterText, NumberStyles.None, CultureInfo.InvariantCulture, out after))
+        {
+            throw InterComException.WrongCall($"--after {afterText}: a letter number is expected.");
+        }
+
+        arguments.Done(0, 0, "watch [--minutes N] [--once] [--after N] [--replace]");
+        session.CheckMailbox();
+        var time = session.Context.Time;
+        var (outcome, slot, other) = await WatcherSlot.ClaimAsync(session.Mailbox.ParticipantFolder(session.Me.Id),
+            replace, session.Settings.Replace, time, cancellationToken).ConfigureAwait(false);
+        if (outcome == ClaimOutcome.Running)
+        {
+            session.Line($"RUNNING {other!.Describe()}");
+            return ExitCodes.Done;
+        }
+
+        if (outcome == ClaimOutcome.Busy)
+        {
+            session.Line(other is null
+                ? "BUSY the watch lock is held, and its holder does not say who it is"
+                : $"BUSY {other.Describe()}: it did not let go in {session.Settings.ReplaceSeconds} s");
+            return ExitCodes.Unusable;
+        }
+
+        using (slot)
+        {
+            var until = time.GetUtcNow() + TimeSpan.FromMinutes(minutes);
+            session.Line($"WATCHING {session.Mailbox.Path} until {Output.Time(until)} as {session.Me.Id}, " +
+                $"instance {slot!.Instance.Id}");
+            var read = session.Mailbox.ReadMarks(session.Me.Id);
+            var reported = new HashSet<string>(StringComparer.Ordinal);
+            var settling = new Dictionary<string, (long Size, DateTime Written, DateTimeOffset Since)>(
+                StringComparer.Ordinal);
+            while (true)
+            {
+                if (slot.StopRequested())
+                {
+                    session.Line("REPLACED by a newer watcher");
+                    return ExitCodes.Done;
+                }
+
+                var now = time.GetUtcNow();
+                foreach (var letter in session.Mailbox.ReadLetters().Where(letter => session.IsReadable(letter) &&
+                             letter.Name.Number > after && !read.Contains(letter.FileName) &&
+                             !reported.Contains(letter.FileName)))
+                {
+                    if (letter.IsUnmarked && !Settled(letter, now, session.Settings.Settle, settling))
+                    {
+                        continue;
+                    }
+
+                    reported.Add(letter.FileName);
+                    session.Line($"NEW {letter.FileName}{Title(letter)}");
+                    if (once)
+                    {
+                        return ExitCodes.Done;
+                    }
+                }
+
+                if (now >= until)
+                {
+                    session.Line($"TIMEOUT after {minutes.ToString(CultureInfo.InvariantCulture)} min");
+                    return ExitCodes.Done;
+                }
+
+                await Task.Delay(session.Settings.Poll, time, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static int Status(Arguments arguments, Session session)
+    {
+        arguments.Done(0, 0, "status");
+        session.CheckMailbox();
+        var running = WatcherSlot.Running(session.Mailbox.ParticipantFolder(session.Me.Id));
+        session.Line(running is null ? "WATCH none" : $"WATCH running {running.Describe()}");
+
+        var letters = session.Mailbox.ReadLetters();
+        var read = session.Mailbox.ReadMarks(session.Me.Id);
+        foreach (var letter in letters.Where(letter => session.IsReadable(letter) && !read.Contains(letter.FileName)))
+        {
+            var note = letter.IsUnmarked ? " (unmarked: it closes no request)" : string.Empty;
+            session.Line($"UNREAD {letter.FileName}{note}{Title(letter)}");
+        }
+
+        var now = session.Context.Time.GetUtcNow();
+        var expired = 0;
+        foreach (var request in letters.Where(session.IsMyRequest))
+        {
+            var state = RequestState.Evaluate(request, letters, session.Times);
+            if (!state.IsOpen)
+            {
+                continue;
+            }
+
+            var stage = state.Stage(now) switch
+            {
+                RequestStage.AwaitingReceipt => "awaiting-receipt",
+                RequestStage.NoReceipt => "no-receipt",
+                RequestStage.Acknowledged => "acknowledged",
+                RequestStage.Extended => string.Create(CultureInfo.InvariantCulture,
+                    $"extended progress={state.Progress.Count}"),
+                _ => "answered",
+            };
+            var late = state.ReceiptLate ? " late-receipt" : string.Empty;
+            var isExpired = state.IsExpired(now);
+            expired += isExpired ? 1 : 0;
+            session.Line($"OPEN {request.FileName} {stage}{late} deadline={Output.Time(state.Deadline)}" +
+                (isExpired ? " expired" : string.Empty));
+        }
+
+        if (expired >= 2)
+        {
+            var count = expired.ToString(CultureInfo.InvariantCulture);
+            session.Line($"QUIET {count} open requests passed their deadlines: write no more until the reviewer " +
+                "answers or a person says it is back");
+        }
+
+        return ExitCodes.Done;
+    }
+
+    private static int Read(Arguments arguments, Session session)
+    {
+        arguments.Done(1, int.MaxValue, "read <letter>...");
+        var unknown = arguments.Positional.FirstOrDefault(name => LetterName.Parse(name) is null);
+        if (unknown is not null)
+        {
+            throw InterComException.WrongCall($"'{unknown}' is not a letter name.");
+        }
+
+        session.Mailbox.EnsureUsable();
+        session.Mailbox.MarkRead(session.Me.Id, arguments.Positional);
+        session.Line($"READ {string.Join(' ', arguments.Positional)}");
+        return ExitCodes.Done;
+    }
+
+    private static int Next(Arguments arguments, Session session)
+    {
+        arguments.Done(0, 0, "next");
+        var letters = Directory.Exists(session.Mailbox.Path) ? session.Mailbox.ReadLetters() : [];
+        var number = letters.Select(letter => letter.Name.Number).DefaultIfEmpty(0).Max() + 1;
+        session.Line(new LetterName(number, session.Me.Id, session.Other.Id).FileName);
+        return ExitCodes.Done;
+    }
+
+    private static bool Settled(Letter letter, DateTimeOffset now, TimeSpan settle,
+        Dictionary<string, (long Size, DateTime Written, DateTimeOffset Since)> settling)
+    {
+        var info = new FileInfo(letter.Path);
+        if (!info.Exists)
+        {
+            return false;
+        }
+
+        if (!settling.TryGetValue(letter.FileName, out var seen) || seen.Size != info.Length ||
+            seen.Written != info.LastWriteTimeUtc)
+        {
+            settling[letter.FileName] = (info.Length, info.LastWriteTimeUtc, now);
+            return settle <= TimeSpan.Zero;
+        }
+
+        return now - seen.Since >= settle;
+    }
+
+    /// <summary>The letter's first Markdown heading, for the output line; empty when it has none.</summary>
+    private static string Title(Letter letter)
+    {
+        try
+        {
+            var heading = File.ReadLines(letter.Path).Take(40)
+                .FirstOrDefault(line => line.StartsWith('#'));
+            return heading is null ? string.Empty : ": " + heading.TrimStart('#').Trim();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return string.Empty;
+        }
+    }
+}

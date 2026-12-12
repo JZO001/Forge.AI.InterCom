@@ -1,0 +1,84 @@
+namespace Forge.AI.InterCom.Hosting;
+
+/// <summary>
+/// An exclusive lock on a file, held by an open handle that shares nothing. The operating system releases it when the
+/// process dies, so a crash never leaves a lock behind; the file itself may stay.
+/// </summary>
+internal sealed class FileLock : IDisposable
+{
+    private readonly FileStream _stream;
+
+    private FileLock(FileStream stream, string path)
+    {
+        _stream = stream;
+        Path = path;
+    }
+
+    public string Path { get; }
+
+    /// <summary>Takes the lock if it is free; null when another handle holds it.</summary>
+    public static FileLock? TryAcquire(string path)
+    {
+        try
+        {
+            var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            return new FileLock(stream, path);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Takes the lock, trying again every few milliseconds until the timeout.</summary>
+    public static async Task<FileLock?> AcquireAsync(
+        string path, TimeSpan timeout, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var until = time.GetUtcNow() + timeout;
+        while (true)
+        {
+            var held = TryAcquire(path);
+            if (held is not null)
+            {
+                return held;
+            }
+
+            if (time.GetUtcNow() >= until)
+            {
+                return null;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(15), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Whether another handle holds the lock now: a moment's look, the answer may change at once.</summary>
+    public static bool IsHeld(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            return false;
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    public void Dispose() => _stream.Dispose();
+}
