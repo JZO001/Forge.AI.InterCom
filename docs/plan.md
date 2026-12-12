@@ -160,6 +160,7 @@ A `forge-intercom.json` at the solution's root; every value has a default in cod
 | `receiptSeconds` | 120 | the receipt window |
 | `replyMinutes` | 20 | the length of the reply time and of an extension |
 | `progressLeadSeconds` | 60 | the reviewer's watcher sends a progress letter this much before its own deadline |
+| `progressLimit` | 3 | how many progress letters the reviewer's watcher sends on its own for a request after the receipt or the last `respond --renew`; a whole number, 0 sends none (added in slice 2, Zoltán's decision 2026-12-12, chapter 17.8) |
 | `pollMilliseconds` | 1000 | how often the watchers poll |
 | `settleSeconds` | 3 | only for an unmarked file put into the folder by hand: a file that has not changed for this long counts as finished; the tool's letter appears all at once, with the rename |
 | `replaceSeconds` | 10 | `--replace` waits this long for the old watcher to exit |
@@ -293,7 +294,7 @@ At Zoltán's request another model (Fable) also reviewed slice 1. Its verdict: t
 
 ### 17.1 Scope
 
-- `respond`, `inbox` and `pending`; the progress letters the inbox sends; the reviewer's session; `read` for the reviewer.
+- `respond`, `inbox` and `pending`; the progress letters the inbox sends, within `progressLimit` (17.8); the reviewer's session; `read` for the reviewer.
 - The publish stamp taken after the body is written (chapter 16; the reviewer's letters 79 and 82).
 - The README: the reviewer's commands and lines, the status banner, "The reviewer's side today" and the roadmap.
 - Not in it: `init`, the templates and the kits (slice 3), the packaging (slice 4), `handled`.
@@ -309,6 +310,7 @@ At Zoltán's request another model (Fable) also reviewed slice 1. Its verdict: t
 ```text
 respond <request> --receipt <text> --progress <text>
 respond <request> --progress <text>
+respond <request> --renew [--progress <text>]
 respond <request> --reply <file | ->
 ```
 
@@ -317,9 +319,10 @@ Every form works under the publish lock, after reading the mailbox again under i
 - **`--receipt <text> --progress <text>`.** Both are required: without a progress text the inbox could not extend, and the requester's deadline would pass in silence.
   1. If the request is answered: `CLOSED <reply>`, nothing is written.
   2. If it already has a receipt: `ALREADY <receipt>`, nothing is written; the progress text is not replaced either (`--progress` alone does that).
-  3. Otherwise the progress text is written first (17.7), then the receipt is published with the receipt text as its body. Lines: `SENT <receipt> sent=<time>[ (late)]`, then `OPEN <request> acknowledged deadline=<time> next-progress=<time>`. A receipt after the window is valid and starts the clock (chapter 4); `(late)` says so.
+  3. Otherwise the progress text and the budget are written first (17.7), then the receipt is published with the receipt text as its body. Lines: `SENT <receipt> sent=<time>[ (late)]`, then `OPEN <request> acknowledged deadline=<time> next-progress=<time>`. A receipt after the window is valid and starts the clock (chapter 4); `(late)` says so.
   - An interruption between the text and the receipt leaves a text without a receipt. The inbox uses a text only beside a published receipt, and the next `respond --receipt` publishes the receipt.
-- **`--progress <text>` alone** replaces the registered text for the next progress letters, e.g. when the work turns out longer. It publishes nothing: `PROGRESS-TEXT <request>`. Before the receipt it is a wrong call (`ERROR`, code 1); for an answered request, `CLOSED <reply>`.
+- **`--progress <text>` alone** replaces the registered text for the next progress letters, e.g. when the work turns out longer. It publishes nothing and does not renew the budget (17.8): `PROGRESS-TEXT <request>`. Before the receipt it is a wrong call (`ERROR`, code 1); for an answered request, `CLOSED <reply>`.
+- **`--renew [--progress <text>]`** renews the budget of automatic progress letters (17.8), with a new text if one is given: `RENEWED <request> progress-left=<n>`. It publishes nothing. Before the receipt it is a wrong call; for an answered request, `CLOSED <reply>`; after the live deadline has passed, `OVERDUE <request> deadline=<time>` and nothing is renewed: a renewal cannot reopen a deadline.
 - **`--reply <file | ->`** publishes the final reply bound to the request, with the file's text (or standard input) as its body: `SENT <reply> sent=<time>[ (late)]`.
   - `(late)`: published after the requester's deadline in force. A late reply is still the reply; the requester's `watch` reports it as `NEW`.
   - A reply before the receipt is allowed: inside the window it also counts as the receipt (chapter 4).
@@ -351,7 +354,7 @@ It never writes a receipt or a reply: the receipt is the model's (chapter 2, ite
   - After a restart, `acknowledged` tells the model it has already confirmed the request.
   - The path is last, because it may contain spaces, and it is full, so the model can open it.
 - `PROGRESS <letter> for <request> until <time>`: the inbox published a progress letter; `until` is the requester's new deadline.
-- `PROGRESS-SKIPPED <request> due=<time>: <reason>`: a progress letter was due and was not sent. The reason is `no progress text` (the receipt was written by hand, or the text is missing), or `limit reached` if 17.8 is approved. Once per due point.
+- `PROGRESS-SKIPPED <request> due=<time>: <reason>`: a progress letter was due and was not sent. The reason is `no progress text` (the receipt was written by hand, or the text is missing), or `limit reached` (17.8). Once per due point.
 - `OVERDUE <request> deadline=<time>`: the live deadline, computed from the published letters, passed without a final reply. It says only what the reviewer can measure: not that the requester has decided anything (it may not have run `wait`, and after a late receipt its historical result stays `NO-RECEIPT`, chapter 4). A reply is still welcome, but late. Once per run.
 - `NEW <letter> path=<full path>`: an unmarked letter of the requester's. It opens and closes nothing. It is reported once it has stayed unchanged for `settleSeconds`, once per run, until `read --as <reviewer id>` marks it.
 - `UNREADABLE <letter>: …`: as in `watch`.
@@ -370,7 +373,7 @@ The re-check under the lock and the guard on every attempt stay as below.
    - the request has been answered;
    - an own letter after the request cannot be read: it may be the reply. It tries again next round, and says `UNREADABLE` after `stuckSeconds`;
    - the requester's deadline in force has passed: `OVERDUE`.
-3. Without a text: `PROGRESS-SKIPPED`.
+3. Without a text, or with the budget used up: `PROGRESS-SKIPPED`.
 4. Otherwise it publishes `progress:N` with the registered text as its body; N is the number of valid progress letters plus one.
 
 **A missed due point.** One that passed while no inbox ran (a restart) is caught up at once in the first round, if the requester's deadline is still open (chapter 4, the missed progress letter).
@@ -393,10 +396,10 @@ It runs once and exits. Its lines:
 The `OPEN` line has the format of `status`, with the reviewer's next progress time:
 
 ```text
-OPEN <request> <stage>[ late-receipt] deadline=<time>[ expired][ next-progress=<time>][ no-progress-text][ unreadable=<letter>]
+OPEN <request> <stage>[ late-receipt] deadline=<time>[ expired][ next-progress=<time>][ progress-left=<n>][ no-progress-text][ unreadable=<letter>]
 ```
 
-- `next-progress=<time>` is shown only when a progress letter can really be sent then: the request is open, its live deadline has not passed, it has a receipt and a progress text. Without a text the line says `no-progress-text` instead.
+- `next-progress=<time>` is shown only when a progress letter can really be sent then: the request is open, its live deadline has not passed, it has a receipt, a progress text and budget left. Without a text the line says `no-progress-text` instead; `progress-left=<n>` is the budget left (17.8).
 - `INBOX none` beside an acknowledged request means that nothing extends it: the kit (slice 3) tells the model to start the inbox, and to run `pending` at the start and now and then.
 
 ### 17.6 The stamp after the body (the reviewer's letters 79 and 82)
@@ -413,23 +416,23 @@ The stamp is then the moment right before the rename, whatever the body's size.
 
 ### 17.7 State
 
-- `.intercom/<reviewer id>/progress/<request file name>`: the registered progress text.
+- `.intercom/<reviewer id>/progress/<request file name>`: the registered progress text, with the budget's base (17.8) in the same file, so the two change together.
   - UTF-8, written under the publish lock as a temporary file, then a rename.
   - `respond --reply` deletes it; the inbox deletes a leftover for an answered request.
   - It is not protocol state: without a receipt it is never used.
 - `.intercom/<reviewer id>/read`: the reviewer's read marks (for unmarked letters).
 - `.intercom/<reviewer id>/watch.lock`, `watch.instance`, `watch.stop.*`: the inbox's slot.
 
-### 17.8 How far the inbox may extend alone (a question for Zoltán)
+### 17.8 How far the inbox may extend alone (decided: Zoltán, 2026-12-12)
 
 The inbox is a process: it keeps extending from the registered text whether or not the model is still at work. This is the objection that decision 8 raises against a machine receipt.
 
 **Its bound:** with the life cycle of 17.4 the inbox has no end of its own, so an inbox left running after the model has stopped would extend every open request until its reply, without limit. Today's rule allows that too: the reviewer may extend any number of times. The kit (slice 3) starts the inbox only from the model's turn, but that does not stop one left behind.
 
-**The question:** should the automatic progress letters also be capped per request?
+**The question was:** should the automatic progress letters also be capped per request? A finite default changes today's rule, so it needed Zoltán's explicit decision (the reviewer's letter 85).
 
-**Recommendation:** yes. A finite default changes today's rule, so it is Zoltán's explicit decision (the reviewer's letter 85).
-- A setting `progressLimit`, default 3: 80 minutes in all, with the receipt's 20.
+**Decided** (Zoltán, 2026-12-12: "elfogadom a javaslatot" ("I accept the proposal")), as recommended:
+- A setting `progressLimit`, default 3: 80 minutes in all, with the receipt's 20 (chapter 7).
 - The budget is stored atomically with the progress text: the number of the last valid progress letter when the receipt was published or the budget was renewed. Every valid progress letter after it uses one up; the `progress:N` numbers stay continuous across the whole request; a restart of the inbox does not renew the budget.
 - Changing the text and renewing the budget are two contracts, so that a repeated call cannot extend by accident: `respond <request> --progress <text>` changes only the text; `respond <request> --renew` renews the budget (and may come with `--progress`). A renewal cannot reopen a live deadline that has passed.
 - After the limit: `PROGRESS-SKIPPED … limit reached`, and the live deadline runs out.
@@ -467,6 +470,7 @@ The XML documentation ships in the package (`tools/<tfm>/any/Forge.AI.InterCom.x
   - a reply published whose progress text cannot be deleted: the next `respond` says `CLOSED`, and no progress letter goes out;
   - the receipt window passed without a receipt; a late receipt with the live reply time running; the live deadline passing after a late receipt: `OVERDUE`, while the requester's historical `wait` stays `NO-RECEIPT`;
   - an old due progress letter whose publishing a foreign handle blocks, and a new request meanwhile: the new request's `REQUEST` line comes before the blocked attempt's `stuckSeconds` end.
+- The budget (17.8): `limit reached` after `progressLimit` automatic letters; `--renew` gives a new budget; a restart of the inbox does not; a repeated `--progress` does not; a renewal after the live deadline says `OVERDUE` and renews nothing; `progressLimit` 0 sends none; `pending` shows `progress-left`.
 - `pending`: its lines and `PENDING <n>`.
 - A whole round with the requester's side unchanged: `send`, `respond --receipt`, a progress letter from the inbox, `respond --reply`, and `wait` decides `REPLY`.
 
@@ -476,7 +480,7 @@ The XML documentation ships in the package (`tools/<tfm>/any/Forge.AI.InterCom.x
 - an inbox killed, and restarted after a due point (the missed progress letter);
 - `inbox --replace`.
 
-**A mutation check for each rule:** the guard, the contiguous number, no progress letter after a reply, `ALREADY`, `CLOSED`, the text required, the hold on an unreadable own letter, the stamp after the body.
+**A mutation check for each rule:** the guard, the contiguous number, no progress letter after a reply, `ALREADY`, `CLOSED`, the text required, the hold on an unreadable own letter, the stamp after the body, the budget and its renewal.
 
 **Done when:**
 - all of the above is green on both targets, three runs in a row;
