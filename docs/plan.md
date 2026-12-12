@@ -372,7 +372,7 @@ The re-check under the lock and the guard on every attempt stay as below.
 
 **The progress letters.** Every round, for every open request with a receipt whose next progress letter is due (`NextProgressDue`, chapter 4: start + 20 minutes × (1 + valid progress letters) − `progressLeadSeconds`):
 
-1. It takes the publish lock and reads the mailbox again.
+1. Under the round's one try of the publish lock (above), it reads the mailbox again.
 2. It sends nothing if:
    - the request has been answered;
    - an own letter after the request cannot be read: it may be the reply. It tries again next round, and says `UNREADABLE` after `stuckSeconds`;

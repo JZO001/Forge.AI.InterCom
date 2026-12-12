@@ -83,8 +83,9 @@ instructions. Read in this order:
 - **Tests:**
   - xUnit 2 and Shouldly; test names read as sentences (`Subject_WhenCondition_ShouldOutcome`);
   - no test touches the real Documents folder: the tests give their own `ToolContext` and `FORGE_INTERCOM_MAILBOX`;
-  - the command tests run on a `ManualClock` (only "now" is manual, the polling runs by the wall clock) and await
-    every started command with a timeout, so a broken rule fails instead of hanging;
+  - the command tests run on a `ManualClock`: its "now" and its monotonic timestamp are manual (`Now` moved forward
+    moves both, `Correct()` jumps the wall clock alone), the polling runs by the system's timers; they await every
+    started command with a timeout, so a broken rule fails instead of hanging;
   - the git layouts are built from files, the way git writes them; no test runs git.
 - **Before handing over a change:**
   - `dotnet test Forge.AI.InterCom.slnx` in the worktree: a build without warnings, and every test on both targets;
