@@ -340,6 +340,30 @@ public sealed class InitCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task ARecordedFileThatReappearsWhileInitRuns_ShouldStayKnown_NotBecomeForeign()
+    {
+        await InitializedAsync();
+        File.Delete(RepoPath(Requester));
+        _tool.BeforeInitChange = path =>
+        {
+            if (path == Requester)
+            {
+                File.WriteAllText(RepoPath(Requester), "A person's text.\n");
+            }
+        };
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done);
+        lines.ShouldContain($"KEPT {Requester}: changed while init ran; run init --update again");
+        _tool.BeforeInitChange = null;
+        var (again, next) = await Init("--update");
+        again.ShouldBe(ExitCodes.Done);
+        next.ShouldContain($"KEPT {Requester}: changed by hand; delete it and run init --update for the new version");
+        Read(Requester).ShouldBe("A person's text.\n");
+    }
+
+    [Fact]
     public async Task ALinkedFolderOnTheWay_ShouldBeRefused_BeforeAnyWrite()
     {
         if (!OperatingSystem.IsWindows())
@@ -348,15 +372,7 @@ public sealed class InitCommandTests : IDisposable
         }
 
         var elsewhere = _temp.CreateFolder("elsewhere");
-        using (var junction = Process.Start(new ProcessStartInfo("cmd.exe",
-                   $"/c mklink /J \"{Path.Combine(_repo, "AI")}\" \"{elsewhere}\"")
-               {
-                   UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
-               })!)
-        {
-            await junction.WaitForExitAsync().WaitAsync(Patience);
-            junction.ExitCode.ShouldBe(0);
-        }
+        await JunctionAsync(Path.Combine(_repo, "AI"), elsewhere);
 
         var (code, lines) = await Init();
 
@@ -364,6 +380,41 @@ public sealed class InitCommandTests : IDisposable
         lines.Single().ShouldContain("is a link (a junction or a symbolic link)");
         Directory.EnumerateFileSystemEntries(elsewhere).ShouldBeEmpty();
         File.Exists(RepoPath("forge-intercom.json")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AKilledInitsTemporaryFiles_ShouldBeRemoved_OnlyTheToolsOwnAndOnlyWhereThisRunChecked()
+    {
+        var own = RepoPath($"{Protocol}.{Guid.NewGuid():N}.tmp");
+        var foreign = RepoPath("AI/Forge.AI.InterCom/protocol.md.tmp");
+        Directory.CreateDirectory(Path.GetDirectoryName(own)!);
+        File.WriteAllText(own, "half");
+        File.WriteAllText(foreign, "an editor's");
+        var outside = Path.Combine(_temp.CreateFolder("commands-elsewhere"), "commands");
+        Directory.CreateDirectory(outside);
+        var behindALink = Path.Combine(outside, $"forge-intercom.watch.md.{Guid.NewGuid():N}.tmp");
+        File.WriteAllText(behindALink, "not ours to look at");
+        if (OperatingSystem.IsWindows())
+        {
+            await JunctionAsync(RepoPath(".claude"), Path.GetDirectoryName(outside)!);
+        }
+
+        var (code, _) = await Init("--requester-kit", "none");
+
+        code.ShouldBe(ExitCodes.Done);
+        File.Exists(own).ShouldBeFalse();
+        File.Exists(foreign).ShouldBeTrue();
+        File.Exists(behindALink).ShouldBeTrue();
+    }
+
+    private static async Task JunctionAsync(string link, string target)
+    {
+        using var junction = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+        {
+            UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
+        })!;
+        await junction.WaitForExitAsync().WaitAsync(Patience);
+        junction.ExitCode.ShouldBe(0);
     }
 
     [Fact]
@@ -399,7 +450,8 @@ public sealed class InitCommandTests : IDisposable
         var (code, lines) = await Init();
 
         code.ShouldBe(ExitCodes.WrongCall);
-        lines.Single().ShouldContain("has comments, which a rewrite would drop: add mailboxName by hand");
+        lines.Single().ShouldContain(
+            "has comments or trailing commas, which a rewrite would drop: add mailboxName by hand");
         Read("forge-intercom.json").ShouldBe(text);
     }
 

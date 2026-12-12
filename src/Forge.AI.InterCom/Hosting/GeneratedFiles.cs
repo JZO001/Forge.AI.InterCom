@@ -50,7 +50,7 @@ internal static class GeneratedFiles
     public static string Normalise(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return text.TrimStart('﻿').Replace("\r\n", "\n", StringComparison.Ordinal);
+        return text.TrimStart('\uFEFF').Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
     /// <summary>The SHA-256 of a normalised text, as the record keeps it.</summary>

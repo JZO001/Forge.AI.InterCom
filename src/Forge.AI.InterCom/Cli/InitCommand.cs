@@ -158,7 +158,7 @@ internal static class InitCommand
             Line($"MAILBOX {location.Path} ({location.Source})");
 
             // 5. The writes: the settings, the journal, the files, the record.
-            RemoveOwnLeftovers();
+            RemoveOwnLeftovers(decisions.Select(decision => decision.Path));
             await WriteSettingsAsync(settingsPath, merge, cancellationToken).ConfigureAwait(false);
             var files = await ApplyAsync(decisions, record, recordPath, requesterKit, reviewerKit, cancellationToken)
                 .ConfigureAwait(false);
@@ -230,7 +230,8 @@ internal static class InitCommand
             if (existing is not null && HasComments(existing))
             {
                 throw InterComException.WrongCall(
-                    $"{path} has comments, which a rewrite would drop: add {string.Join(", ", added)} by hand " +
+                    $"{path} has comments or trailing commas, which a rewrite would drop: add " +
+                    $"{string.Join(", ", added)} by hand " +
                     $"(e.g. \"mailboxName\": \"{node["mailboxName"]}\"), and run init again.");
             }
 
@@ -265,6 +266,7 @@ internal static class InitCommand
             return chosen;
         }
 
+        /// <summary>Whether the text is more than plain JSON: comments, or trailing commas.</summary>
         private static bool HasComments(string text)
         {
             try
@@ -336,7 +338,10 @@ internal static class InitCommand
                     var hash = GeneratedFiles.Hash(text);
                     decisions.Add(disk.Kind switch
                     {
-                        DiskKind.Absent => new(path, Change.Write, text, hash, disk, null, null),
+                        // A known path keeps its recorded hash: a file that appears there while init runs
+                        // stays the record's, so the next run keeps it instead of calling it foreign.
+                        DiskKind.Absent => new(path, Change.Write, text, hash, disk, known ? keptHash : null,
+                            null),
                         DiskKind.Folder => new(path, Change.Conflict, null, null, disk, null,
                             "a folder is in its place"),
                         DiskKind.NotUtf8 when known => new(path, Change.Kept, null, null, disk, keptHash,
@@ -442,7 +447,7 @@ internal static class InitCommand
                 // Changed between the decision and now (an editor, a person): never lost.
                 _counts.Kept++;
                 Line($"KEPT {path}: changed while init ran; run init --update again");
-                return decision.Change == Change.Write ? null : decision.Disk.Hash;
+                return decision.Change == Change.Write ? decision.KeptHash : decision.Disk.Hash;
             }
 
             switch (decision.Change)
@@ -458,7 +463,7 @@ internal static class InitCommand
                     {
                         _counts.Kept++;
                         Line($"KEPT {path}: it appeared while init ran; run init --update again");
-                        return null;
+                        return decision.KeptHash;
                     }
 
                     _counts.Written++;
@@ -482,10 +487,12 @@ internal static class InitCommand
         }
 
         /// <summary>The temporary files a killed init left beside the files it writes: under the root lock no other
-        /// init writes one, so any of them goes, whatever its age; only the tool's own names (Temporaries).</summary>
-        private void RemoveOwnLeftovers()
+        /// init writes one, so any of them goes, whatever its age; only the tool's own names (Temporaries), and only
+        /// in the folders of this run's paths, whose way from the root was checked for links.</summary>
+        private void RemoveOwnLeftovers(IEnumerable<string> paths)
         {
-            var ownNames = GeneratedFiles.KnownPaths.Append(GeneratedFiles.RecordPath).Append(Settings.FileName)
+            var ownNames = paths.Append(GeneratedFiles.RecordPath).Append(Settings.FileName)
+                .Distinct(StringComparer.Ordinal)
                 .GroupBy(path => path.Contains('/', StringComparison.Ordinal)
                         ? path[..path.LastIndexOf('/')]
                         : string.Empty,
