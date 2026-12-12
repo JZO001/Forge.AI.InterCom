@@ -290,7 +290,7 @@ At Zoltán's request another model (Fable) also reviewed slice 1. Its verdict: t
 
 ## 17. Slice 2: the reviewer's commands (plan, 2026-12-12)
 
-*Status: a plan; the reviewer's review (letter 85: the direction can go, three contracts to fix before coding) is folded in. No code yet. Where it departs from chapter 6, it says so.*
+*Status: implemented on the `slice2-reviewer` branch (17.11); the reviewer's review of the plan (letter 85) was folded in before coding. Where it departs from chapter 6, it says so.*
 
 ### 17.1 Scope
 
@@ -487,3 +487,19 @@ The XML documentation ships in the package (`tools/<tfm>/any/Forge.AI.InterCom.x
 - the README is updated: the status banner, the reviewer's commands, the output table, "The reviewer's side today" replaced, the roadmap;
 - chapter 16 is brought up to date;
 - the reviewer has reviewed it, then Zoltán.
+
+### 17.11 What was built, and the choices made while building it
+
+**The code:** `Cli/ReviewerCommands.cs` (`respond`, `inbox`, `pending`), `Hosting/ProgressNotes.cs` (the note and its budget), the stamp after the body and the guard in `Hosting/Mailbox.cs`, the reviewer's session and `read --as` in `Cli/Session.cs`, `progressLimit` in `Hosting/Settings.cs`.
+
+**Choices the plan did not spell out:**
+- `respond --progress` on a request whose receipt was written by hand (no note yet) registers the text with the budget counted from the receipt: the progress letters already sent use it up, so it is not a renewal.
+- The inbox writes `OVERDUE` only for an acknowledged request. Without a receipt the live deadline is the receipt window's end, and the `REQUEST` and `OPEN` lines already say `no-receipt`.
+- `pending` shows `next-progress` also when the due point has passed but the letter can still go (the deadline is open): it is the time the inbox sends at, at once.
+- The leftover cleanup of temporary files now looks into every folder under `.intercom/`, so a killed writer's note leaves nothing behind either.
+- A test can reach the moment between the body and the stamp through the tool's context (`ToolContext.AfterBodyWritten`); the commands never set it.
+
+**Verified** (2026-12-12):
+- 242 tests on `net8.0` and `net10.0`, three runs in a row (187 before the slice).
+- Mutation checks, all caught: the guard (switched off, and strict at the boundary), the guard in the mailbox, the contiguous number, `ALREADY`, `CLOSED`, the text required with the receipt, the hold on an unreadable own letter, the stamp before the body, the budget's base, a renewal keeping the old base, a text change renewing, a renewal reopening a deadline, the progress lock not bounded, the progress due point after a reply. Two single mutants are equivalent, because a second check covers the same rule: the inbox's own "answered" checks (the protocol state gives no due point after a reply; with all three checks removed the tests fail), and the early `OVERDUE` check (the check under the lock writes it too).
+- Real processes in a scratch mailbox, with short times: a whole round (`inbox`, `send --wait`, `respond --receipt`, a progress letter from the inbox, `respond --reply`; `wait` ends with `RECEIPT`, `PROGRESS`, `REPLY`); two `respond --receipt` at once (`SENT` and `ALREADY`); an inbox started again after a due point (it caught up at once, before the deadline); `inbox --replace` (`REPLACED`). The Documents folder was not touched.

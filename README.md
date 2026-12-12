@@ -34,9 +34,9 @@ tool makes the exchange reliable:
   best;
 - the times and numbers are the same whatever the machine's culture, and the output is UTF-8.
 
-> **Status: in development (0.1.0).** The requester's side works and is tested: `send`, `wait`, `watch`, `status`,
-> `read`, `next`. The reviewer's commands, `init` and the release on nuget.org follow; see
-> [The reviewer's side today](#the-reviewers-side-today) and [Roadmap](#roadmap).
+> **Status: in development (0.1.0).** Both sides work and are tested: the requester's `send`, `wait`, `watch`,
+> `status`, `read` and `next`, and the reviewer's `respond`, `inbox` and `pending`. `init` and the release on
+> nuget.org follow; see [Roadmap](#roadmap).
 
 ---
 
@@ -54,13 +54,15 @@ tool makes the exchange reliable:
 - [Finding the mailbox](#finding-the-mailbox)
 - [Configuration](#configuration)
 - [Commands](#commands)
+  - [The requester's commands](#the-requesters-commands)
+  - [The reviewer's commands](#the-reviewers-commands)
 - [Output lines and exit codes](#output-lines-and-exit-codes)
 - [Running it from an AI CLI](#running-it-from-an-ai-cli)
 - [One watcher per role](#one-watcher-per-role)
 - [Letters that cannot be read](#letters-that-cannot-be-read)
 - [Several repositories on one machine](#several-repositories-on-one-machine)
 - [Testing with a scratch mailbox](#testing-with-a-scratch-mailbox)
-- [The reviewer's side today](#the-reviewers-side-today)
+- [Running the reviewer](#running-the-reviewer)
 - [Roadmap](#roadmap)
 - [What it does not do](#what-it-does-not-do)
 - [Keywords](#keywords)
@@ -96,7 +98,9 @@ This tool is one C# implementation of the protocol for both sides, with these ho
 | Number collisions | A shared lock (`.intercom/publish.lock`, an exclusive file handle) serialises publishing; the number is checked again right before the rename, and a name taken meanwhile means the next number. |
 | Half-written letters | A letter is written under a temporary name in `.intercom/` and renamed into place without overwriting, so it appears whole. |
 | An absent reviewer | The reviewer must acknowledge a request within 2 minutes (`receiptSeconds`); without that, `wait` ends with `NO-RECEIPT` at once instead of waiting 20 minutes. |
-| A reviewer that needs longer | Every progress letter moves the reply deadline 20 minutes (`replyMinutes`) further. |
+| A reviewer that needs longer | Every progress letter moves the reply deadline 20 minutes (`replyMinutes`) further. The reviewer's `inbox` sends them on its own, from the text the model registered with its receipt, a minute before the deadline, and never after it. |
+| A reviewer process left running | The `inbox` sends at most `progressLimit` (3) progress letters per request on its own; the model renews the budget with `respond --renew`. It never writes a receipt or a reply: those are the model's. |
+| A new request behind a slow one | The `inbox` reports new requests first in every round, and tries a blocked progress letter again in the next one, so a new request's two minutes are not spent waiting. |
 | Endless waits | Every loop ends by its deadline, by `stuckSeconds` or by cancellation; `watch` ends with `TIMEOUT`, and a wait whose next decision is more than 7 days away is an error. |
 | Two watchers | One watcher per role, held by an exclusive lock file that the operating system releases when the process dies. `--replace` asks the running one by its instance id to go; no process is ever stopped by its id. |
 | A deadline at the boundary | A letter published at the deadline itself is in time; a negative decision waits until the deadline has passed, and reads the mailbox again under the lock first. |
@@ -159,27 +163,39 @@ In a repository whose root holds `MyApp.slnx`, the mailbox is `Documents\Forge.A
 writes a draft and sends it:
 
 ```text
-> dotnet forge-intercom next
-NEXT 01_requester_to_reviewer.md
-
 > dotnet forge-intercom send draft.md
-SENT 01_requester_to_reviewer.md sent=2026-12-12T20:43:11Z
-
-> dotnet forge-intercom status
-MAILBOX C:\Users\you\Documents\Forge.AI.InterCom\MyApp (solution file)
-WATCH none
-OPEN 01_requester_to_reviewer.md acknowledged deadline=2026-12-12T21:03:11Z
+SENT 01_requester_to_reviewer.md sent=2026-12-12T21:22:26Z
 ```
 
-The reviewer acknowledged it at once, so the reply is due 20 minutes after the receipt. `wait` follows the request
-to its end:
+The reviewer's `inbox` reports the request. The reviewing model reads it, and acknowledges it with a receipt and the
+text of its progress letters:
+
+```text
+> dotnet forge-intercom inbox
+MAILBOX C:\Users\you\Documents\Forge.AI.InterCom\MyApp (solution file)
+WATCHING C:\Users\you\Documents\Forge.AI.InterCom\MyApp until stopped as reviewer, instance b211bc37397146f286e39708dfcae075
+REQUEST 01_requester_to_reviewer.md awaiting-receipt deadline=2026-12-12T21:24:26Z path=C:\Users\you\Documents\Forge.AI.InterCom\MyApp\01_requester_to_reviewer.md
+
+> dotnet forge-intercom respond 01_requester_to_reviewer.md --receipt "Received; reviewing it now." --progress "Still reviewing; the answer follows."
+SENT 02_reviewer_to_requester.md sent=2026-12-12T21:22:28Z
+OPEN 01_requester_to_reviewer.md acknowledged deadline=2026-12-12T21:42:28Z next-progress=2026-12-12T21:41:26Z progress-left=3
+```
+
+If the review takes longer, the `inbox` sends a progress letter with that text a minute before the reviewer's
+deadline, and the requester's deadline moves 20 minutes further. The answer is a Markdown file:
+
+```text
+> dotnet forge-intercom respond 01_requester_to_reviewer.md --reply answer.md
+SENT 03_reviewer_to_requester.md sent=2026-12-12T21:22:28Z
+```
+
+On the requester's side, `wait` follows the request to its end (`send draft.md --wait` does both in one call):
 
 ```text
 > dotnet forge-intercom wait 01_requester_to_reviewer.md
 WAITING 01_requester_to_reviewer.md
-RECEIPT 02_reviewer_to_requester.md sent=2026-12-12T20:43:11Z
-PROGRESS 03_reviewer_to_requester.md until 2026-12-12T21:23:11Z
-REPLY 04_reviewer_to_requester.md
+RECEIPT 02_reviewer_to_requester.md sent=2026-12-12T21:22:28Z
+REPLY 03_reviewer_to_requester.md
 ```
 
 The reply is a letter for a person or an agent to read. `watch` reports it with its first heading, `status` lists it
@@ -188,28 +204,29 @@ as unread until `read` marks it:
 ```text
 > dotnet forge-intercom watch --once
 MAILBOX C:\Users\you\Documents\Forge.AI.InterCom\MyApp (solution file)
-WATCHING C:\Users\you\Documents\Forge.AI.InterCom\MyApp until 2026-12-12T21:13:12Z as requester, instance 1bc2d0a1684d4cad872b625c46d70d88
-NEW 04_reviewer_to_requester.md: The retry plan can go
+WATCHING C:\Users\you\Documents\Forge.AI.InterCom\MyApp until 2026-12-12T21:52:51Z as requester, instance e75f06f1709f43eaaf00e70ca80ebcd5
+NEW 03_reviewer_to_requester.md: The retry plan can go
 
-> dotnet forge-intercom read 04_reviewer_to_requester.md
-READ 04_reviewer_to_requester.md
+> dotnet forge-intercom read 03_reviewer_to_requester.md
+READ 03_reviewer_to_requester.md
 ```
-
-`send draft.md --wait` does the sending and the waiting in one call.
 
 ## How a review round works
 
 1. **The request.** `send` publishes the draft as the next letter, `NN_<requester>_to_<reviewer>.md`, with a
    `request` header and its publish time.
-2. **The receipt.** The reviewer acknowledges it within `receiptSeconds` (120) of the request's publish time, with a
-   `receipt` letter. The receipt is sent by the reviewing model itself, once it has read the request, not by a script:
-   a machine receipt would only prove that a process is alive. A receipt that comes at the boundary itself is in time.
+2. **The receipt.** The reviewer acknowledges it within `receiptSeconds` (120) of the request's publish time, with
+   `respond <request> --receipt <text> --progress <text>`. The receipt is sent by the reviewing model itself, once it
+   has read the request, not by a script: a machine receipt would only prove that a process is alive. A receipt that
+   comes at the boundary itself is in time. The progress text is kept for the progress letters.
 3. **The reply time.** The reply is due `replyMinutes` (20) after the receipt's publish time.
-4. **Progress.** A reviewer that needs longer sends a `progress:N` letter before the deadline (the reviewer's own
-   schedule sends it `progressLeadSeconds`, 60, before); each one moves the deadline 20 minutes further. Progress
-   letters count numbered 1, 2, 3 … without a gap, each published by the deadline in force before it: a copied
-   number, a gap, a late one and everything after them extend nothing.
-5. **The reply.** A `reply` letter that names the request closes it. A letter without a header closes nothing.
+4. **Progress.** While the reply is not ready, the reviewer's `inbox` sends a `progress:N` letter with the registered
+   text `progressLeadSeconds` (60) before the reviewer's own deadline; each one moves the requester's deadline 20
+   minutes further. It sends at most `progressLimit` (3) per request on its own; `respond <request> --renew` gives it
+   a new budget. Progress letters count numbered 1, 2, 3 … without a gap, each published by the deadline in force
+   before it: a copied number, a gap, a late one and everything after them extend nothing.
+5. **The reply.** `respond <request> --reply <file>` publishes the `reply` letter that names the request and closes it.
+   A letter without a header closes nothing.
 6. **The outcome**, as `wait` reports it:
    - `REPLY <letter>`: the answer is there;
    - `NO-RECEIPT …`: no receipt and no answer within the window: the reviewer is not there;
@@ -329,10 +346,11 @@ optional, and a `FORGE_INTERCOM_*` environment variable overrides each one:
 | — | — | `FORGE_INTERCOM_MAILBOX` | The mailbox's full path, instead of root and name. |
 | `receiptSeconds` | 120 | `FORGE_INTERCOM_RECEIPT_SECONDS` | The receipt window, from the request's publish time. |
 | `replyMinutes` | 20 | `FORGE_INTERCOM_REPLY_MINUTES` | The reply time, from the receipt; every progress letter adds as much again. |
-| `progressLeadSeconds` | 60 | `FORGE_INTERCOM_PROGRESS_LEAD_SECONDS` | How long before its deadline the reviewer's schedule sends the next progress letter. Shorter than the reply time. |
-| `pollMilliseconds` | 1000 | `FORGE_INTERCOM_POLL_MILLISECONDS` | How often `wait` and `watch` look at the mailbox. A whole number. |
-| `settleSeconds` | 3 | `FORGE_INTERCOM_SETTLE_SECONDS` | How long an unmarked letter must stay unchanged before `watch` reports it. 0 is allowed. |
-| `replaceSeconds` | 10 | `FORGE_INTERCOM_REPLACE_SECONDS` | How long `watch --replace` waits for the running watcher to go. At least two polls. |
+| `progressLeadSeconds` | 60 | `FORGE_INTERCOM_PROGRESS_LEAD_SECONDS` | How long before its deadline the reviewer's `inbox` sends the next progress letter. Shorter than the reply time. |
+| `progressLimit` | 3 | `FORGE_INTERCOM_PROGRESS_LIMIT` | How many progress letters the `inbox` sends on its own per request, after the receipt or the last `respond --renew`. A whole number from 0 to 1000; 0 sends none. |
+| `pollMilliseconds` | 1000 | `FORGE_INTERCOM_POLL_MILLISECONDS` | How often `wait`, `watch` and `inbox` look at the mailbox. A whole number. |
+| `settleSeconds` | 3 | `FORGE_INTERCOM_SETTLE_SECONDS` | How long an unmarked letter must stay unchanged before `watch` or `inbox` reports it. 0 is allowed. |
+| `replaceSeconds` | 10 | `FORGE_INTERCOM_REPLACE_SECONDS` | How long `--replace` waits for the running watcher to go. At least two polls. |
 | `stuckSeconds` | 30 | `FORGE_INTERCOM_STUCK_SECONDS` | How long a blocked lock or an unreadable letter may last before `MAILBOX-ERROR`. |
 
 The rules:
@@ -348,24 +366,26 @@ dotnet forge-intercom <command> [--root <folder>] [--as <id>]
 ```
 
 - `--root <folder>`: where to look for the settings and the mailbox, instead of the current folder.
-- `--as <id>`: the participant the command runs as; the commands below are the requester's, so it must be the
-  requester's id.
+- `--as <id>`: the participant the command runs as. It must name the command's side; for `read` it chooses the side,
+  the requester by default.
 - `help` (or `--help`): the usage.
 
-### `send <draft | -> [--wait]`
+### The requester's commands
+
+#### `send <draft | -> [--wait]`
 
 Publishes the draft as a request: the next number, the `request` header with the publish time, then the draft's text.
 `-` reads the draft from standard input. A relative path is read from the folder the command is called from, not from
 `--root`. An empty draft is a wrong call. With `--wait`, it goes on as `wait` for the new request.
 
-### `wait <request>`
+#### `wait <request>`
 
 Follows a request to its outcome: `WAITING`, then `RECEIPT`, `PROGRESS` and `ALSO` lines as letters appear, and one
 closing line: `REPLY`, `NO-RECEIPT` or `NO-REPLY`. It decides from the publish times only. Before a negative decision
 it reads the mailbox again under the publish lock. A wait whose next decision is more than 7 days away ends with
 `ERROR` at once: only a hand-written header with a far-off time can cause that.
 
-### `watch [--minutes N] [--once] [--after N] [--replace]`
+#### `watch [--minutes N] [--once] [--after N] [--replace]`
 
 Reports the reviewer's new letters to the requester (`NEW`, the replies and the unmarked letters) and late receipts
 (`LATE-RECEIPT`), each once per run, until `TIMEOUT`.
@@ -378,20 +398,74 @@ Letters that were unread when it started are reported in its first round, so eve
 or a late receipt again until `read` marks it (and `watch --once` returns the same line each time). It reads the read
 marks every round, so a `read` from another process also quiets a letter it has not reported yet.
 
-### `status`
+#### `status`
 
 The watcher (`WATCH none` or `WATCH running …`), the unread letters (`UNREAD`), the open requests with their stage
 and deadline (`OPEN`), and `QUIET` when two of them have passed their deadlines without an answer. It decides nothing
 and waits for nothing.
 
-### `read <letter>...`
+#### `read <letter>...`
 
 Marks letters read, so `status` and `watch` stop reporting them. `read <receipt>` quiets a `LATE-RECEIPT`. Only
-letters that are in the mailbox can be marked: a mark for one not there yet would hide it when it comes.
+letters that are in the mailbox can be marked: a mark for one not there yet would hide it when it comes. With
+`--as <reviewer id>` it marks them for the reviewer, whose `inbox` then stops reporting an unmarked letter.
 
-### `next`
+#### `next`
 
 The next free letter name for the requester, e.g. `NEXT 05_requester_to_reviewer.md`.
+
+### The reviewer's commands
+
+#### `respond <request> …`
+
+```text
+respond <request> --receipt <text> --progress <text>
+respond <request> --progress <text>
+respond <request> --renew [--progress <text>]
+respond <request> --reply <file | ->
+```
+
+Every form decides under the publish lock, after reading the mailbox again, so a repeated or a parallel call changes
+nothing twice.
+- `--receipt <text> --progress <text>`: acknowledges the request with the receipt text, and registers the progress
+  text the `inbox` sends while the reply is not ready. Both are required. Lines: `SENT <receipt> sent=<time>[ (late)]`
+  and the request's `OPEN` line (as `pending` writes it). Again: `ALREADY <receipt>`, nothing changes.
+- `--progress <text>`: changes the progress text; it does not renew the budget. `PROGRESS-TEXT <request>`.
+- `--renew [--progress <text>]`: a new budget of `progressLimit` progress letters, a sign that the model is still at
+  work: `RENEWED <request> progress-left=<n>`. After the live deadline: `OVERDUE …`, and nothing is renewed.
+- `--reply <file | ->`: publishes the final reply: `SENT <reply> sent=<time>[ (late)]`. A reply before the receipt is
+  allowed; inside the receipt window it is in time. A relative path is read from the caller's folder.
+- For an answered request every form says `CLOSED <reply>`. `--progress` and `--renew` before the receipt, an empty
+  text or reply, and a letter that is not the requester's request are wrong calls.
+- If an own letter after the request cannot be read this moment, it may be the receipt or the reply: `respond` waits,
+  then gives up with `MAILBOX-ERROR` after `stuckSeconds`.
+
+#### `inbox [--minutes N] [--replace]`
+
+The reviewer's watcher. It runs until it is stopped or replaced; `--minutes N` gives it an end.
+- `REQUEST <request> <stage>[ deadline=<time>] path=<full path>`: every open request once per run, those open at the
+  start first; the path is last because it may contain spaces.
+- `PROGRESS <letter> for <request> until <time>`: it sent a progress letter; `until` is the requester's new deadline.
+- `PROGRESS-SKIPPED <request> due=<time>: <reason>`: a progress letter was due and did not go: `no progress text`,
+  `limit reached`, or `blocked: …` when a foreign handle held it up for `stuckSeconds` (it keeps trying).
+- `OVERDUE <request> deadline=<time>`: the live deadline passed without a reply. It does not say what the requester
+  decided: after a late receipt its `wait` may have said `NO-RECEIPT`.
+- `NEW <letter> path=<full path>`: an unmarked letter of the requester's, until `read --as <reviewer id>` marks it.
+- `UNREADABLE <letter>: …`, and the slot's lines as `watch` writes them: `RUNNING`, `BUSY`, `REPLACED`, `TIMEOUT`.
+
+A due point missed while no inbox ran is caught up at the start, if the live deadline is still open. A round reports
+first and publishes after, with the publish lock tried for a moment only.
+
+#### `pending`
+
+The open requests once: `INBOX none` or `INBOX running …`, an `OPEN` line per request, and `PENDING <n>`.
+
+```text
+OPEN <request> <stage>[ late-receipt] deadline=<time>[ expired][ next-progress=<time>][ progress-left=<n>][ no-progress-text][ unreadable=<letter>]
+```
+
+`next-progress` is shown only when a progress letter can really go then: open, not expired, with a receipt, a text and
+budget left. `INBOX none` beside an acknowledged request means that nothing extends it.
 
 ## Output lines and exit codes
 
@@ -406,6 +480,9 @@ rest of the line is for people.
 | `status` | `MAILBOX …`, `WATCH none` or `WATCH running pid=…`, `UNREAD <letter>[ (unmarked: it closes no request)][: <title>]`, `OPEN <request> <stage>[ late-receipt] deadline=<time>[ expired][ unreadable=<letter>]` where the stage is `awaiting-receipt`, `no-receipt`, `acknowledged` or `extended progress=<N>`, and `QUIET …` |
 | `read` | `READ <letter>...` |
 | `next` | `NEXT <letter>` |
+| `respond` | `SENT <letter> sent=<time>[ (late)]` and, after a receipt, an `OPEN …` line; `ALREADY <receipt>`, `CLOSED <reply>`, `PROGRESS-TEXT <request>`, `RENEWED <request> progress-left=<n>`, `OVERDUE <request> deadline=<time>` |
+| `inbox` | `MAILBOX …`, `WATCHING <path> until <time or stopped> as <id>, instance <id>`, then `REQUEST <request> <stage>[ deadline=<time>] path=<path>`, `PROGRESS <letter> for <request> until <time>`, `PROGRESS-SKIPPED <request> due=<time>: <reason>`, `OVERDUE <request> deadline=<time>`, `NEW <letter> path=<path>`, `UNREADABLE <letter>: …`, and the slot's `RUNNING`, `BUSY`, `REPLACED`, `TIMEOUT` |
+| `pending` | `MAILBOX …`, `INBOX none` or `INBOX running pid=…`, `OPEN <request> …` (see [`pending`](#pending)), `PENDING <n>` |
 | any | `ERROR …` (a wrong call, or an unexpected fault), `MAILBOX-ERROR …` (the mailbox cannot be used), `STOPPED` (cancelled) |
 
 Examples of the closing and warning lines:
@@ -448,9 +525,16 @@ the reviewer has not answered two requests: then write no more until it answers 
 
 **Reading a letter:** the `NEW` line names the file in the mailbox; read it there, then mark it with `read`.
 
+**The reviewer** (for example a Codex CLI turn): start the inbox in the background, with no end, and read its output
+every few seconds; see [Running the reviewer](#running-the-reviewer).
+
+```bash
+dotnet forge-intercom inbox --replace
+```
+
 ## One watcher per role
 
-The running watcher holds `.intercom/<id>/watch.lock` with an exclusive handle; the operating system releases it when
+The running watcher (`watch` or `inbox`) holds `.intercom/<id>/watch.lock` with an exclusive handle; the operating system releases it when
 the process dies. Its instance id, process id and start time are in `watch.instance`.
 
 - A second `watch` without `--replace` writes `RUNNING pid=… instance=… since=…` and exits with code 0: the watch is
@@ -477,6 +561,10 @@ A later letter of the reviewer that cannot be read this moment may be the reques
 - `status` names it (`unreadable=<letter>`) and leaves that request out of `QUIET`;
 - `watch` writes `UNREADABLE <letter>: …` after `stuckSeconds`, holds the request's `LATE-RECEIPT` back, and reports
   the letter again once it can be read.
+
+On the reviewer's side the same holds for its own letters after a request, which may be the receipt or the reply:
+`respond` waits and gives up with `MAILBOX-ERROR` after `stuckSeconds`, and the `inbox` sends no progress letter for
+the request while one is there (it writes `UNREADABLE` after `stuckSeconds`).
 
 ## Several repositories on one machine
 
@@ -508,28 +596,53 @@ dotnet forge-intercom send draft.md --wait
 The repository's own tests work the same way: every test has its own temporary mailbox, the command tests run on a
 manual clock, and no test touches the Documents folder.
 
-## The reviewer's side today
+## Running the reviewer
 
-The reviewer's commands are not in this version. Until they come, the reviewer writes its letters itself, with the
-header in the first line:
+The reviewer is usually an AI CLI's turn (for example Codex CLI) with no background monitor. It works like this:
 
-1. the next number: the highest number in the mailbox plus one;
-2. the file name `NN_<reviewer>_to_<requester>.md`;
-3. the first line, with the current UTC time:
-   `<!-- forge-intercom: receipt 01_requester_to_reviewer.md sent=2026-12-12T10:00:24.0000000Z -->`
-   (or `progress:N …`, or `reply …`);
-4. write it under another name first (e.g. ending in `.tmp`), then rename it, so it appears whole.
+1. **Start the inbox** in the background, with no end of its own, and read its output every few seconds while the
+   turn is active:
 
-Such a letter is valid for every requester command, but it is published without the lock, so its number and its time
-are only as good as the hand that wrote them. The reviewer's commands will take this over.
+   ```bash
+   dotnet forge-intercom inbox --replace
+   ```
+
+   `--replace` takes over from an inbox left running by an earlier turn. At the start, and now and then while the
+   output is quiet, run `pending`: it lists the open requests, their deadlines and the next progress letter.
+2. **A `REQUEST` line:** open the file its `path=` names, recognise the letter's language, and acknowledge it at once,
+   in that language, well within the two-minute window:
+
+   ```bash
+   dotnet forge-intercom respond 01_requester_to_reviewer.md --receipt "Received; reviewing it now." --progress "Still reviewing; the answer follows."
+   ```
+
+   A `REQUEST` line with `acknowledged` (after a restart) means the receipt is already out: go on with the review.
+3. **While reviewing**, the inbox keeps the request alive: up to `progressLimit` (3) progress letters, one a minute
+   before each deadline. For longer work, renew the budget, optionally with a new text:
+
+   ```bash
+   dotnet forge-intercom respond 01_requester_to_reviewer.md --renew --progress "Halfway; the answer follows within the hour."
+   ```
+
+4. **The answer:** write it as a Markdown file, and publish it:
+
+   ```bash
+   dotnet forge-intercom respond 01_requester_to_reviewer.md --reply answer.md
+   ```
+
+   A repeated call says `CLOSED`, and publishes nothing.
+5. **The lines to act on:** `PROGRESS-SKIPPED … limit reached` (renew, or answer), `PROGRESS-SKIPPED … no progress
+   text` (register one with `respond --progress`), `OVERDUE` (the live deadline has passed: answer as soon as you can;
+   the reply will be late), and `NEW` (a letter of the requester's without a header: read it, then
+   `read --as <reviewer id> <letter>`).
+
+The receipt and the reply are always the model's: the inbox only reports requests and sends the progress letters.
 
 ## Roadmap
 
-1. **The reviewer's commands:** `inbox` (its watcher), `pending` (what is due, and when the next progress letter is
-   due) and `respond --receipt | --progress | --reply`, published under the lock like `send`.
-2. **`init`:** writes `forge-intercom.json` with the mailbox's name, the protocol description and the instructions
+1. **`init`:** writes `forge-intercom.json` with the mailbox's name, the protocol description and the instructions
    for both CLIs, including the reviewer's turn: acknowledge at once, read its watcher's output every few seconds.
-3. **The package on nuget.org.**
+2. **The package on nuget.org.**
 
 ## What it does not do
 
