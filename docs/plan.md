@@ -751,4 +751,6 @@ Decided by Claude on Zoltán's handover (18, status line), after this review.
 
 **The flaky watch test, found:** the test of a letter unreadable again failed now and then under the load of both targets. Its message showed the cause: right after the `NEW` line the watcher may still read the letter, and the test's own exclusive handle then failed to open. The test now retries that open; the 90 s step stays, for a watcher that sees the handle late.
 
-**Verified after it:** 327 tests on `net8.0` and `net10.0`; 32 mutation checks, all caught (also: the final record outside the stopped line, a kept file counted as a change made, the run's waits without the environment).
+**Its check of these** (the same night): nothing blocks the merge. Taken: a record that cannot be written in a run that changed nothing (no journal) asks for the same command again, not for `--update`; the example names in a comment and a test became neutral text; the test that locks the record runs on Windows only, like the junction tests.
+
+**Verified after it:** 328 tests on `net8.0` and `net10.0`; 32 mutation checks, all caught (also: the final record outside the stopped line, a kept file counted as a change made, the run's waits without the environment).

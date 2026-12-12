@@ -612,6 +612,11 @@ public sealed class InitCommandTests : IDisposable
     [Fact]
     public async Task AFinalRecordThatCannotBeWritten_ShouldSayInitStopped_AndTheNextRunFinishesIt()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // An exclusive handle blocks a replacing rename on Windows only.
+        }
+
         _tool.With("FORGE_INTERCOM_STUCK_SECONDS", "1");
         FileStream? held = null;
         _tool.BeforeInitChange = path =>
@@ -635,17 +640,32 @@ public sealed class InitCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task ARecordThatCannotBeWritten_AfterNoChange_ShouldAskForTheSameCommandAgain()
+    {
+        await InitializedAsync();
+        File.Delete(RepoPath(Record));
+        Directory.CreateDirectory(RepoPath(Record));
+        _tool.With("FORGE_INTERCOM_STUCK_SECONDS", "1");
+
+        var (code, lines) = await Init();
+
+        code.ShouldBe(ExitCodes.Unusable);
+        lines[^1].ShouldStartWith("ERROR init could not write its record:");
+        lines[^1].ShouldEndWith("Run the same command again.");
+    }
+
+    [Fact]
     public async Task CompletingTheSettings_ShouldKeepTheValuesAsWritten()
     {
         File.WriteAllText(RepoPath("forge-intercom.json"),
-            "{ \"requester\": { \"id\": \"alpha\", \"name\": \"Ágnes O'Brien\" }, " +
-            "\"reviewer\": { \"id\": \"beta\", \"name\": \"Béla\" } }");
+            "{ \"requester\": { \"id\": \"alpha\", \"name\": \"Árvíztűrő Bot\" }, " +
+            "\"reviewer\": { \"id\": \"beta\", \"name\": \"Rock'n Roll Bot\" } }");
 
         await InitializedAsync();
 
         var text = Read("forge-intercom.json");
-        text.ShouldContain("\"Ágnes O'Brien\"");
-        text.ShouldContain("\"Béla\"");
+        text.ShouldContain("\"Árvíztűrő Bot\"");
+        text.ShouldContain("\"Rock'n Roll Bot\"");
         text.ShouldContain("\"mailboxName\"");
     }
 

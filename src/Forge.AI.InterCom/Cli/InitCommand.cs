@@ -190,9 +190,13 @@ internal static class InitCommand
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
                                                    or InterComException)
             {
-                // The files are done, the journal still names the run: the next run finishes it.
-                throw InterComException.Unusable("ERROR", "init stopped after its changes, before its final " +
-                    $"record: {exception.Message} Run init --update to finish it.", exception);
+                // After changes the journal still names the run, and the next run finishes it; without changes
+                // there is no journal, and the same command again writes the record.
+                throw InterComException.Unusable("ERROR", decisions.Any(IsChange)
+                    ? $"init stopped after its changes, before its final record: {exception.Message} Run init " +
+                        "--update to finish it."
+                    : $"init could not write its record: {exception.Message} Run the same command again.",
+                    exception);
             }
 
             // 6. The mailbox's README, under the publish lock that every worktree shares.
@@ -260,7 +264,7 @@ internal static class InitCommand
                     $"(e.g. \"mailboxName\": \"{node["mailboxName"]}\"), and run init again.");
             }
 
-            // The relaxed encoder keeps the user's values as they wrote them ("Ágnes", "O'Brien"), not \u-escaped.
+            // The relaxed encoder keeps the user's values as they wrote them ("á", "'"), not \u-escaped.
             var text = node.ToJsonString(new JsonSerializerOptions
             {
                 WriteIndented = true,
@@ -453,6 +457,9 @@ internal static class InitCommand
         /// record's, and what an interrupted run's next part proved (an unchanged file, a kept one, an owned one about
         /// to change). So a run that finishes an interrupted one, and is itself interrupted, forgets nothing.
         /// </summary>
+        private static bool IsChange(Decision decision) =>
+            decision.Change is Change.Write or Change.Update or Change.Remove;
+
         private static SortedDictionary<string, string> Known(List<Decision> decisions)
         {
             var known = new SortedDictionary<string, string>(StringComparer.Ordinal);
