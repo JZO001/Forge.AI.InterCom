@@ -52,10 +52,10 @@ internal enum ClaimOutcome
 /// One watcher per role (plan, chapter 6). The watcher holds the role's <c>watch.lock</c> with an exclusive handle,
 /// which the operating system releases when the process dies, and writes its instance id to <c>watch.instance</c>.
 /// <c>--replace</c> is the only way to take over: it asks the running instance, by its id, to go, and waits for the
-/// lock. Every stop request is a file of its own, <c>watch.stop.&lt;target instance&gt;.&lt;request&gt;</c>, so a replacer
-/// withdraws only its own and never another's (Aurora, letter 76: with one shared file, a replacer could delete the
-/// request another had just written). A watcher goes only when a stop request names its own instance; the clock and
-/// the process id are diagnostics. No process is ever stopped by its id.
+/// lock. Every stop request is a file of its own, <c>watch.stop.&lt;target instance&gt;.&lt;request&gt;</c>, so a
+/// replacer withdraws only its own and never another's (Aurora, letter 76: with one shared file, a replacer could
+/// delete the request another had just written). A watcher goes only when a stop request names its own instance; the
+/// clock and the process id are diagnostics. No process is ever stopped by its id.
 /// </summary>
 internal sealed class WatcherSlot : IDisposable
 {

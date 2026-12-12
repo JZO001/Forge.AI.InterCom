@@ -18,7 +18,10 @@ instructions. Read in this order:
   - one topic at a time;
   - options with a recommendation;
   - facts checked before they are stated;
-  - after a work item, report and stop; in a discussion, do no work.
+  - after a work item, report and stop; in a discussion, do no work;
+  - the exception is a letter exchange: a reviewer agent in an active turn reports its verdict in an interim message
+    and goes back to reading its inbox's output (every 5 seconds), and stops watching only when a person asks (plan,
+    chapter 8; the reviewer's letter 76).
 - **Git:**
   - Claude may commit on its own feature branches without asking; never on `main`, and never push. Merging into
     `main` happens on Zoltán's word.

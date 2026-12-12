@@ -47,7 +47,7 @@ Every command writes one event per line, at once, with a fixed upper-case prefix
 | `next` | `NEXT <letter>` |
 | any | `ERROR …` (a wrong call, or an unexpected fault), `MAILBOX-ERROR …` (the mailbox cannot be used), `STOPPED` (cancelled) |
 
-`watch` reports an unread letter and a late receipt again in the first round of every run, until `read` marks it: `read <receipt>` quiets a `LATE-RECEIPT`, or `watch --once` returns the same line each time.
+`watch` reports an unread letter and a late receipt again in the first round of every run, until `read` marks it: `read <receipt>` quiets a `LATE-RECEIPT`, or `watch --once` returns the same line each time. A running `watch` reads the marks every round, so a `read` from another process also quiets a letter it has not reported yet.
 
 A later letter of the reviewer that cannot be read this moment may be a request's answer: `wait` makes no negative decision while one is there (and gives up with `MAILBOX-ERROR` after `stuckSeconds`; an outgoing letter or one of another pair does not hold it), `status` names it as `unreadable=` and leaves that request out of `QUIET`, and `watch` holds the request's `LATE-RECEIPT` back.
 

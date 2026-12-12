@@ -685,6 +685,30 @@ public sealed class RequesterCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Watch_ALetterMarkedReadByAnotherProcessMeanwhile_ShouldNotBeReported()
+    {
+        // Aurora, letter 76: the running watch read the marks only at its start.
+        _tool.With("FORGE_INTERCOM_SETTLE_SECONDS", "3");
+        using var stop = new CancellationTokenSource();
+        var (run, output) = _tool.Start("watch --minutes 30", stop.Token);
+        await output.WaitForAsync("WATCHING", Patience);
+
+        FromReviewer(1, header: null, "Read elsewhere");
+        await StillRunning(run);
+        (await _tool.RunAsync("read 01_reviewer_to_requester.md")).ExitCode.ShouldBe(ExitCodes.Done);
+        _clock.Now = T0.AddSeconds(3);
+        await StillRunning(run);
+        FromReviewer(2, header: null, "Not read");
+        await StillRunning(run);
+        _clock.Now = T0.AddSeconds(6);
+
+        await output.WaitForAsync("NEW 02_reviewer_to_requester.md", Patience);
+        await stop.CancelAsync();
+        await Finish(run);
+        output.Lines.ShouldNotContain(line => line.StartsWith("NEW 01", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Watch_AnUnreadableLetter_ShouldBeReportedOnceThenAsNewWhenReadable()
     {
         using var stop = new CancellationTokenSource();

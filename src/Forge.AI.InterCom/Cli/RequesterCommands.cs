@@ -273,7 +273,6 @@ internal static class RequesterCommands
             var until = time.GetUtcNow() + TimeSpan.FromMinutes(minutes);
             session.Line($"WATCHING {session.Mailbox.Path} until {Output.Time(until)} as {session.Me.Id}, " +
                 $"instance {slot!.Instance.Id}");
-            var read = await session.Mailbox.ReadMarksAsync(session.Me.Id, cancellationToken).ConfigureAwait(false);
             var reported = new HashSet<string>(StringComparer.Ordinal);
             var settling = new Dictionary<string, (long Size, DateTime Written, DateTimeOffset Since)>(
                 StringComparer.Ordinal);
@@ -288,6 +287,10 @@ internal static class RequesterCommands
 
                 var now = time.GetUtcNow();
                 var letters = session.Mailbox.ReadLetters();
+
+                // Read every round (Aurora, letter 76): a read in another process quiets a letter not reported yet (one
+                // still settling, a late receipt held back) in this run too, not only in the next.
+                var read = await session.Mailbox.ReadMarksAsync(session.Me.Id, cancellationToken).ConfigureAwait(false);
                 ReportUnreadable(session, letters, now, after, unreadable);
                 foreach (var (receipt, request, deadline) in LateReceipts(session, letters, after, read))
                 {
