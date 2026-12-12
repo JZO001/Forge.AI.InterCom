@@ -7,13 +7,13 @@ instructions. Read in this order:
 
 1. `README.md`: the user documentation. It is packed into the NuGet package.
 2. This file: the rules that hold in every change.
-3. `docs/plan.md`: the plan, the decisions and their reasons, and the slices. It is internal and in Hungarian, and it
-   names the projects the protocol came from; the package does not.
+3. `docs/plan.md`: the plan, the decisions and their reasons, and the slices. It is internal, and it names the
+   projects the protocol came from; the package does not.
 
 ## Working with the maintainer
 
 - **Language:** talk to the developer in the language they write to you in. Code, comments, commit messages, the
-  README and this file are in English; the plan is in Hungarian.
+  README, the plan and this file are in English.
 - **Working style:**
   - one topic at a time;
   - options with a recommendation;
