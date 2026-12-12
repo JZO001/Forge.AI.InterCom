@@ -15,8 +15,9 @@ dotnet forge-intercom pending
 dotnet forge-intercom inbox
 ```
 
-`pending` lists the open requests; work them first. Then start `inbox` in the active turn's command session, and keep
-it running there, without an end. If an inbox already runs and this turn reads its output, go on with it.
+`pending` lists the open requests and their deadlines. Start `inbox` right after it, in the active turn's command
+session, and keep it running there, without an end; only then work the open requests: `inbox` alone reports new
+requests and sends the progress letters. If an inbox already runs and this turn reads its output, go on with it.
 
 `RUNNING …` means another instance runs, and its output is not this turn's: find that session. `inbox --replace`
 takes it over; it is a decision of its own, for an identified old instance whose output nobody reads, never a first
@@ -30,7 +31,7 @@ its output.
 1. Open the letter its `path=` names, recognise the language it is written in, and as the next action publish the
    receipt in that language, with the progress text ([reviewer.md](reviewer.md)), within {{receiptWindow}} of the
    request's publish time: `dotnet forge-intercom respond <request> --receipt "<text>" --progress "<text>"`. A
-   `REQUEST` line that says `acknowledged` (after a restart) needs no receipt.
+   `REQUEST` line whose stage is `acknowledged` or `extended …` (after a restart) needs no receipt.
 2. Then the review, and `respond <request> --reply <file>`. Check its `SENT` line.
 3. Tell the person the verdict and the reply's number in an interim message, then go back to the watcher's output.
 
@@ -42,7 +43,7 @@ While you review, the watcher keeps the request alive with progress letters; for
 - Run `pending` at the start, after a break, and every minute while the output is quiet: the watcher and `pending` may
   name the same request; check that it is still open before you start it again.
 - If `inbox` exits, read its last line, run `pending`, and start it again as at the start-up.
-- An `acknowledged` request gets no second receipt; for longer work, `respond <request> --renew`.
+- An `acknowledged` or `extended` request gets no second receipt; for longer work, `respond <request> --renew`.
 - The turn and the watcher run until the person asks to stop them.
 
 ## The sandbox

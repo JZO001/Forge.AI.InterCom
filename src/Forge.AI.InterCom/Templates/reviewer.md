@@ -28,8 +28,8 @@ It runs until it is stopped. It reports every open request once, with its full p
    ```
 
    The progress text goes into the progress letters the watcher sends while you work, e.g. "Still reviewing; please
-   allow {{replyTime}} more from the current deadline." A `REQUEST` line that says `acknowledged` (after a restart) means
-   the receipt is out already: go on with the review.
+   allow {{replyTime}} more from the current deadline." A `REQUEST` line whose stage is `acknowledged` or
+   `extended …` (after a restart) means the receipt is out already: go on with the review.
 2. **The review**, after the receipt: the letter, the letters it answers, and the worktree it names.
 3. **More time:** the watcher sends at most {{progressLimit}} progress letters on its own. For longer work, renew the
    budget, optionally with a new text: `respond <request> --renew [--progress "<text>"]`.

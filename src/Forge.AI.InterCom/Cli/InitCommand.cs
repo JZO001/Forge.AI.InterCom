@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Forge.AI.InterCom.Hosting;
@@ -108,6 +109,16 @@ internal static class InitCommand
         {
             // 1. The settings: the file and the code's defaults decide the templates, never the environment.
             var settingsPath = Path.Combine(root, Settings.FileName);
+            if (!File.Exists(settingsPath) && MailboxLocator.FindSettingsFile(root) is { } elsewhere)
+            {
+                // The other commands here read that file (a parent folder's, or the main checkout's seen from a
+                // worktree): a new file here would hide it, with other names and another mailbox.
+                throw InterComException.WrongCall(
+                    $"{root} has no {Settings.FileName}, but the tool's commands here read {elsewhere}: a new file " +
+                    "here would hide it. Run init where that file is, or bring it into this checkout first (for a " +
+                    "worktree, merge the branch that has it).");
+            }
+
             var merge = MergeSettings(settingsPath);
             var settings = Settings.Load(merge.Text, settingsPath, _ => null);
             Stuck = settings.Stuck;
@@ -235,8 +246,12 @@ internal static class InitCommand
                     $"(e.g. \"mailboxName\": \"{node["mailboxName"]}\"), and run init again.");
             }
 
-            var text = node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }).ReplaceLineEndings("\n") +
-                "\n";
+            // The relaxed encoder keeps the user's values as they wrote them ("Ágnes", "O'Brien"), not \u-escaped.
+            var text = node.ToJsonString(new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            }).ReplaceLineEndings("\n") + "\n";
             return new SettingsMerge(text, existing, existing is null ? "written" : "completed", added);
         }
 
@@ -386,7 +401,7 @@ internal static class InitCommand
                     Tool = ToolVersion,
                     RequesterKit = requesterKit,
                     ReviewerKit = reviewerKit,
-                    Files = record?.Files ?? new SortedDictionary<string, string>(StringComparer.Ordinal),
+                    Files = Known(decisions),
                     Next = new SortedDictionary<string, string?>(
                         changes.ToDictionary(change => change.Path, change => change.Hash), StringComparer.Ordinal),
                 };
@@ -404,8 +419,11 @@ internal static class InitCommand
                         final[decision.Path] = kept;
                     }
                 }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                                       or InterComException)
                 {
+                    // A file that stayed locked (MAILBOX-ERROR from the retries) or a link that appeared meanwhile
+                    // stops the run too: some files may be written already, so the line says so, with exit 2.
                     var progress = string.Create(CultureInfo.InvariantCulture, $"{done} of {changes.Count}");
                     throw InterComException.Unusable("ERROR", $"init stopped after {progress} changes: " +
                         $"{exception.Message} Run init --update to finish it.", exception);
@@ -418,6 +436,32 @@ internal static class InitCommand
             }
 
             return final;
+        }
+
+        /// <summary>
+        /// The journal's files part: every hash this run knows a file of its own by, before any change: the old
+        /// record's, and what an interrupted run's next part proved (an unchanged file, a kept one, an owned one about
+        /// to change). So a run that finishes an interrupted one, and is itself interrupted, forgets nothing.
+        /// </summary>
+        private static SortedDictionary<string, string> Known(List<Decision> decisions)
+        {
+            var known = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            foreach (var decision in decisions)
+            {
+                var hash = decision.Change switch
+                {
+                    Change.Unchanged => decision.Hash,
+                    Change.Update or Change.Remove => decision.Disk.Hash,
+                    Change.Kept or Change.Write => decision.KeptHash,
+                    _ => null,
+                };
+                if (hash is not null)
+                {
+                    known[decision.Path] = hash;
+                }
+            }
+
+            return known;
         }
 
         /// <summary>One decision carried out; the hash the record keeps for the path, or null.</summary>
@@ -530,11 +574,16 @@ internal static class InitCommand
             foreach (var (file, text) in lines)
             {
                 var path = Path.Combine(root, file);
-                Line(File.Exists(path) && File.ReadAllText(path).Contains(text, StringComparison.Ordinal)
+                // Whitespace-insensitive: a repository that wraps its lines keeps the line present.
+                Line(File.Exists(path) && Collapsed(File.ReadAllText(path)).Contains(Collapsed(text),
+                        StringComparison.Ordinal)
                     ? $"LINE-PRESENT {file}"
                     : $"ADD-LINE {file}: {text}");
             }
         }
+
+        private static string Collapsed(string text) =>
+            string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
         private string FullPath(string relative) =>
             Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));

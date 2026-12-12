@@ -9,9 +9,10 @@ writes them, keeps their times, and decides from them whether a request is answe
 
 ## The mailbox
 
-Every command of the tool names it in its first line, `MAILBOX <path> (<rule>)`; `dotnet forge-intercom status`
-shows it. Every worktree of the repository uses the same mailbox: its name is `mailboxName` in `forge-intercom.json`.
-Never write, rename or delete a letter by hand: the tool numbers, stamps and publishes them under a lock.
+`status`, `pending`, `watch`, `inbox` and `init` name it in their first line, `MAILBOX <path> (<rule>)`; run
+`dotnet forge-intercom status` to see it. Every worktree of the repository uses the same mailbox: its name is
+`mailboxName` in `forge-intercom.json`. Never write, rename or delete a letter by hand: the tool numbers, stamps and
+publishes them under a lock.
 
 ## The letters
 

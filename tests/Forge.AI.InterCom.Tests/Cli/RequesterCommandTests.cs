@@ -25,7 +25,10 @@ public sealed class RequesterCommandTests : IDisposable
             .With("FORGE_INTERCOM_MAILBOX", _box)
             .With("FORGE_INTERCOM_POLL_MILLISECONDS", "10")
             .With("FORGE_INTERCOM_SETTLE_SECONDS", "0")
-            .With("FORGE_INTERCOM_REPLACE_SECONDS", "5");
+            .With("FORGE_INTERCOM_REPLACE_SECONDS", "5")
+            // The timelines below are written for these times; SettingsTests checks the defaults.
+            .With("FORGE_INTERCOM_REPLY_MINUTES", "20")
+            .With("FORGE_INTERCOM_PROGRESS_LIMIT", "3");
     }
 
     public void Dispose() => _temp.Dispose();
@@ -903,7 +906,9 @@ public sealed class RequesterCommandTests : IDisposable
             _clock.Now = T0.AddSeconds(59);
             await StillRunning(run);
             output.Lines.Count(line => line.StartsWith("UNREADABLE", StringComparison.Ordinal)).ShouldBe(1);
-            _clock.Now = T0.AddSeconds(60);
+            // Its new clock started when the watcher first saw the handle: at 30 s, or under load as late as 59 s.
+            // 90 s is past both; at 59 s the old clock (from the first episode) would have spoken already.
+            _clock.Now = T0.AddSeconds(90);
             await Until(() => output.Lines.Count(line => line.StartsWith("UNREADABLE", StringComparison.Ordinal)) == 2);
         }
 

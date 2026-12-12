@@ -33,7 +33,7 @@ internal sealed partial record LetterName(int Number, string From, string To)
 
     [GeneratedRegex(
         "^(?<number>0[1-9]|[1-9][0-9]{1,8})_(?<from>" + ParticipantId.Pattern + ")_to_(?<to>" +
-        ParticipantId.Pattern + @")\.md$",
+        ParticipantId.Pattern + @")\.md\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex Pattern();
 }

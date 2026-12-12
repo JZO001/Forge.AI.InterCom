@@ -490,7 +490,7 @@ public sealed class InitCommandTests : IDisposable
 
         await InitializedAsync();
 
-        Read(Protocol).ShouldContain("due 20 minutes after the receipt");
+        Read(Protocol).ShouldContain("due 10 minutes after the receipt");
         Read(Protocol).ShouldNotContain("Trial");
         var settings = Read("forge-intercom.json");
         settings.ShouldNotContain("mailboxRoot");
@@ -509,6 +509,107 @@ public sealed class InitCommandTests : IDisposable
         code.ShouldBe(ExitCodes.WrongCall);
         lines.Single().ShouldContain("is not valid: one line");
         File.Exists(RepoPath("forge-intercom.json")).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("--reviewer-name", "Bob\n", "--reviewer", "checker", "The name 'Bob '")]
+    [InlineData("--reviewer", "checker\n", "--reviewer-name", "Checker", "The participant id 'checker '")]
+    public async Task AValueEndingInALineBreak_ShouldBeRefused_OnOneLine(string option, string value, string other,
+        string otherValue, string error)
+    {
+        // A $ anchor also matches before a final line break; the rules must not.
+        var (code, lines) = await Init(option, value, other, otherValue);
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.Single().ShouldContain($"{error} is not valid");
+        File.Exists(RepoPath("forge-intercom.json")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ASettingsFileTheCommandsReadElsewhere_ShouldBeAWrongCall_NotHidden()
+    {
+        var elsewhere = Path.Combine(Path.GetDirectoryName(_repo)!, "forge-intercom.json");
+        File.WriteAllText(elsewhere, "{ \"mailboxName\": \"SharedBox\" }");
+
+        var (code, lines) = await Init();
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.Single().ShouldContain($"the tool's commands here read {elsewhere}");
+        File.Exists(RepoPath("forge-intercom.json")).ShouldBeFalse();
+        File.Exists(Readme).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ARunFinishingAnInterruptedOne_InterruptedItself_ShouldForgetNothing()
+    {
+        // A first init stopped after its first file; the next run stops at the same place.
+        _tool.BeforeInitChange = path =>
+        {
+            if (path == Codex)
+            {
+                throw new IOException("Simulated failure.");
+            }
+        };
+        (await Init()).ExitCode.ShouldBe(ExitCodes.Unusable);
+        File.Exists(RepoPath(Watch)).ShouldBeTrue();
+        (await Init()).ExitCode.ShouldBe(ExitCodes.Unusable);
+
+        // A new name renders the watch command anew: it is the tool's, so it is updated, not in the way.
+        _tool.BeforeInitChange = null;
+        File.WriteAllText(RepoPath("forge-intercom.json"), Read("forge-intercom.json").Replace(
+            "\"Reviewer\"", "\"Rita\"", StringComparison.Ordinal));
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines.ShouldContain($"UPDATED {Watch}");
+    }
+
+    [Fact]
+    public async Task AFileThatStaysLocked_ShouldEndWithTheStoppedLine()
+    {
+        _tool.BeforeInitChange = path =>
+        {
+            if (path == Protocol)
+            {
+                throw InterComException.Unusable("MAILBOX-ERROR", $"{path} could not be written.");
+            }
+        };
+
+        var (code, lines) = await Init();
+
+        code.ShouldBe(ExitCodes.Unusable);
+        lines[^1].ShouldStartWith("ERROR init stopped after 2 of 5 changes:");
+        lines[^1].ShouldEndWith("Run init --update to finish it.");
+    }
+
+    [Fact]
+    public async Task CompletingTheSettings_ShouldKeepTheValuesAsWritten()
+    {
+        File.WriteAllText(RepoPath("forge-intercom.json"),
+            "{ \"requester\": { \"id\": \"alpha\", \"name\": \"Ágnes O'Brien\" }, " +
+            "\"reviewer\": { \"id\": \"beta\", \"name\": \"Béla\" } }");
+
+        await InitializedAsync();
+
+        var text = Read("forge-intercom.json");
+        text.ShouldContain("\"Ágnes O'Brien\"");
+        text.ShouldContain("\"Béla\"");
+        text.ShouldContain("\"mailboxName\"");
+    }
+
+    [Fact]
+    public async Task ALineTheRepositoryWrapped_ShouldStillBePresent()
+    {
+        var (_, first) = await Init();
+        const string prefix = "ADD-LINE AGENTS.md: ";
+        var words = Starting(first, prefix).Single()[prefix.Length..].Split(' ');
+        File.WriteAllText(RepoPath("AGENTS.md"),
+            "# Rules\n\n- " + string.Join(' ', words[..8]) + "\n  " + string.Join(' ', words[8..]) + "\n");
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done);
+        lines.ShouldContain("LINE-PRESENT AGENTS.md");
     }
 
     [Fact]

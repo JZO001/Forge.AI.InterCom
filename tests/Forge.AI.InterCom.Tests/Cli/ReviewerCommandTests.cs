@@ -26,7 +26,10 @@ public sealed class ReviewerCommandTests : IDisposable
             .With("FORGE_INTERCOM_MAILBOX", _box)
             .With("FORGE_INTERCOM_POLL_MILLISECONDS", "10")
             .With("FORGE_INTERCOM_SETTLE_SECONDS", "0")
-            .With("FORGE_INTERCOM_REPLACE_SECONDS", "5");
+            .With("FORGE_INTERCOM_REPLACE_SECONDS", "5")
+            // The timelines below are written for these times; SettingsTests checks the defaults.
+            .With("FORGE_INTERCOM_REPLY_MINUTES", "20")
+            .With("FORGE_INTERCOM_PROGRESS_LIMIT", "3");
     }
 
     public void Dispose()

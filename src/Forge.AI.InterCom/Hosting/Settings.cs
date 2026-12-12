@@ -34,7 +34,9 @@ internal sealed partial record Settings
 
     public double ReceiptSeconds { get; init; } = 120;
 
-    public double ReplyMinutes { get; init; } = 20;
+    /// <summary>The reply time from the receipt, and the step of every progress letter: 10 minutes, not 20, so a
+    /// reviewer that stopped (out of its usage limit) is noticed sooner (Zoltán, 2026-12-13).</summary>
+    public double ReplyMinutes { get; init; } = 10;
 
     public double ProgressLeadSeconds { get; init; } = 60;
 
@@ -52,8 +54,9 @@ internal sealed partial record Settings
     public const int MaxProgressLimit = 1000;
 
     /// <summary>How many progress letters the reviewer's inbox sends on its own for a request, after the receipt or
-    /// the last renewal (plan, chapter 17.8); 0 sends none.</summary>
-    public int ProgressLimit { get; init; } = 3;
+    /// the last renewal (plan, chapter 17.8); 0 sends none. Six, twice the three of the 20-minute steps, so a long
+    /// review gets as long as before (Zoltán, 2026-12-13).</summary>
+    public int ProgressLimit { get; init; } = 6;
 
     public ProtocolTimes Times => new(
         TimeSpan.FromSeconds(ReceiptSeconds), TimeSpan.FromMinutes(ReplyMinutes),
@@ -108,8 +111,8 @@ internal sealed partial record Settings
             if (!ParticipantId.IsValid(participant.Id))
             {
                 throw InterComException.WrongCall(
-                    $"The participant id '{participant.Id}' is not valid: lower-case ASCII letters, digits and " +
-                    "hyphens, starting with a letter, at most 32 characters.");
+                    $"The participant id '{participant.Id.ReplaceLineEndings(" ")}' is not valid: lower-case ASCII " +
+                    "letters, digits and hyphens, starting with a letter, at most 32 characters.");
             }
         }
 
@@ -243,7 +246,7 @@ internal sealed partial record Settings
 
     /// <summary>A name a template and an output line can carry (the reviewer, letter 97): no line break, no Markdown
     /// sign.</summary>
-    [GeneratedRegex(@"^[\p{L}\p{N}][\p{L}\p{N} .'\-]{0,63}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[\p{L}\p{N}][\p{L}\p{N} .'\-]{0,63}\z", RegexOptions.CultureInvariant)]
     private static partial Regex ValidName();
 
     private sealed record ParticipantFile(string? Id, string? Name);

@@ -13,6 +13,7 @@ internal static partial class ParticipantId
 
     public static bool IsValid(string? id) => id is not null && Anchored().IsMatch(id);
 
-    [GeneratedRegex("^" + Pattern + "$", RegexOptions.CultureInvariant)]
+    // \z, not $: $ also matches before a final line break, so "checker\n" would pass.
+    [GeneratedRegex("^" + Pattern + @"\z", RegexOptions.CultureInvariant)]
     private static partial Regex Anchored();
 }

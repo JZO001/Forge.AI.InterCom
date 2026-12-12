@@ -20,12 +20,12 @@ public sealed class SettingsTests : IDisposable
         settings.Requester.ShouldBe(new Participant("requester", "Requester"));
         settings.Reviewer.ShouldBe(new Participant("reviewer", "Reviewer"));
         settings.Times.ReceiptWindow.ShouldBe(TimeSpan.FromMinutes(2));
-        settings.Times.ReplyTime.ShouldBe(TimeSpan.FromMinutes(20));
+        settings.Times.ReplyTime.ShouldBe(TimeSpan.FromMinutes(10));
         settings.Times.ProgressLead.ShouldBe(TimeSpan.FromMinutes(1));
         settings.Poll.ShouldBe(TimeSpan.FromSeconds(1));
         settings.Settle.ShouldBe(TimeSpan.FromSeconds(3));
         settings.Replace.ShouldBe(TimeSpan.FromSeconds(10));
-        settings.ProgressLimit.ShouldBe(3);
+        settings.ProgressLimit.ShouldBe(6);
     }
 
     [Fact]
