@@ -289,7 +289,7 @@ At Zoltán's request another model (Fable) also reviewed slice 1. Its verdict: t
 
 ## 17. Slice 2: the reviewer's commands (plan, 2026-12-12)
 
-*Status: a plan for the reviewer's review; no code yet. Where it departs from chapter 6, it says so.*
+*Status: a plan; the reviewer's review (letter 85: the direction can go, three contracts to fix before coding) is folded in. No code yet. Where it departs from chapter 6, it says so.*
 
 ### 17.1 Scope
 
@@ -327,7 +327,9 @@ Every form works under the publish lock, after reading the mailbox again under i
   - After publishing, the registered progress text is deleted.
   - A relative reply file is read from the caller's folder, as `send` reads its draft. An empty reply is a wrong call.
 - A request that is not in the mailbox, or is not the requester's request to the reviewer: `ERROR`, code 1.
-- **An unreadable own letter.** A letter of the reviewer's to the requester, numbered after the request, that cannot be read under the lock may be this request's receipt or reply. `respond` then reads again, outside the lock, for up to `stuckSeconds`, then gives up with `MAILBOX-ERROR`, code 2. So an unreadable receipt never leads to a second receipt, and an unreadable reply never to a progress letter after it. (The requester's rule in chapter 6 looks at the other direction: the reviewer's letters to the requester.)
+- **An unreadable own letter.** A letter of the reviewer's to the requester, numbered after the request, that cannot be read under the lock may be this request's receipt, progress letter or reply. `respond` then releases the lock, waits a poll, takes the lock again and checks the whole state again; after `stuckSeconds` on the same letter it gives up with `MAILBOX-ERROR`, code 2. So an unreadable receipt never leads to a second receipt, and an unreadable reply never to a progress letter after it. A letter in the other direction, one numbered before the request, or one of another pair of participants does not hold it. (The requester's `wait` holds on the reviewer's letters to the requester too: the same direction, seen from the other side.)
+- **An unreadable request.** If the request file itself cannot be read, `respond` reads it again for up to `stuckSeconds`, then `MAILBOX-ERROR`, as the requester's `wait` does.
+- **The cleanup after a reply.** If the reply is published but its progress text cannot be deleted (a foreign handle), the reply stands: `SENT` and exit code 0, the text is left for the inbox to delete. The next `respond` for the request says `CLOSED`, and the inbox sends no progress letter for an answered request.
 
 ### 17.4 `inbox`
 
@@ -335,22 +337,31 @@ Every form works under the publish lock, after reading the mailbox again under i
 inbox [--minutes N] [--replace]
 ```
 
-The reviewer's watcher. It has one slot per role, the same as `watch` (chapter 6), with the same `RUNNING`, `BUSY`, `REPLACED` and `TIMEOUT` lines. **A change to chapter 6:** `--minutes N` (default 30, at most 7 days) instead of `--timeout S`, the same option as `watch`'s.
+The reviewer's watcher. It has one slot per role, the same as `watch` (chapter 6), with the same `RUNNING`, `BUSY`, `REPLACED` and `TIMEOUT` lines.
+
+**Its life cycle** (the reviewer's letter 85; a change to chapter 6, which had `--timeout S`): the reviewer's watch runs all the time, so `inbox` runs until it is cancelled or replaced, with no end of its own. `--minutes N` (at most 7 days) gives it an end, for a measurement or for an integration that really starts it again. The requester's `watch` keeps its 30-minute default: that is the limit of the requester's monitor, not the protocol's. Invariant 8 holds: the inbox ends by cancellation, by `--replace`, or by its `--minutes`.
 
 It never writes a receipt or a reply: the receipt is the model's (chapter 2, item 8).
 
 **Its lines**, one event per line, at once:
 
-- `MAILBOX <path> (<rule>)` and `WATCHING <path> until <time> as <reviewer id>, instance <id>`.
+- `MAILBOX <path> (<rule>)` and `WATCHING <path> until <time> as <reviewer id>, instance <id>`; without `--minutes`, `until stopped` instead of the time.
 - `REQUEST <request> <stage>[ deadline=<time>] path=<full path>`: every open request, once per run. Those open at the start come in the first round, then each new one.
   - The stage is that of `status`: `awaiting-receipt` (the deadline is the window's end), `no-receipt` (no deadline: a receipt now is late), `acknowledged`, `extended progress=<N>`.
   - After a restart, `acknowledged` tells the model it has already confirmed the request.
   - The path is last, because it may contain spaces, and it is full, so the model can open it.
 - `PROGRESS <letter> for <request> until <time>`: the inbox published a progress letter; `until` is the requester's new deadline.
 - `PROGRESS-SKIPPED <request> due=<time>: <reason>`: a progress letter was due and was not sent. The reason is `no progress text` (the receipt was written by hand, or the text is missing), or `limit reached` if 17.8 is approved. Once per due point.
-- `OVERDUE <request> deadline=<time>`: the requester's deadline passed without a reply, so the requester has decided `NO-REPLY`. A reply is still welcome, but late. Once per run.
+- `OVERDUE <request> deadline=<time>`: the live deadline, computed from the published letters, passed without a final reply. It says only what the reviewer can measure: not that the requester has decided anything (it may not have run `wait`, and after a late receipt its historical result stays `NO-RECEIPT`, chapter 4). A reply is still welcome, but late. Once per run.
 - `NEW <letter> path=<full path>`: an unmarked letter of the requester's. It opens and closes nothing. It is reported once it has stayed unchanged for `settleSeconds`, once per run, until `read --as <reviewer id>` marks it.
 - `UNREADABLE <letter>: …`: as in `watch`.
+
+**The order of a round** (the reviewer's letter 85): a new request must reach the model within its two-minute receipt window, so a progress letter held up by a foreign handle must not hold it back.
+1. First it reads the mailbox and writes the new `REQUEST`, `NEW` and `UNREADABLE` lines.
+2. Then it does the progress work, bounded: it tries the publish lock for a moment only, and makes one publishing attempt per due request per round. An attempt that a foreign handle blocks is tried again in the next round, after the next scan.
+3. If one due point stays blocked for `stuckSeconds`, it writes `PROGRESS-SKIPPED <request> due=<time>: blocked …` once, and keeps trying while the live deadline is open.
+
+The re-check under the lock and the guard on every attempt stay as below.
 
 **The progress letters.** Every round, for every open request with a receipt whose next progress letter is due (`NextProgressDue`, chapter 4: start + 20 minutes × (1 + valid progress letters) − `progressLeadSeconds`):
 
@@ -366,7 +377,7 @@ It never writes a receipt or a reply: the receipt is the model's (chapter 2, ite
 
 **No double sending.** Two inboxes cannot both send: one runs per role, and the number and the deadline are checked under the lock.
 
-**The guard on every attempt.** A progress letter extends only if it is stamped by the deadline in force before it (chapter 4). The stamp is taken per publishing attempt (chapter 5, 17.6), so the check is per attempt too. An attempt whose stamp is later than that deadline is not published: its temporary file is deleted, and the inbox writes `OVERDUE`. So a rename held up past the deadline by a foreign handle never publishes a progress letter that only looks valid.
+**The guard on every attempt.** A progress letter extends only if it is stamped by the deadline in force before it (chapter 4); a stamp at the deadline itself is still in time. The stamp is taken per publishing attempt (chapter 5, 17.6), so the check is per attempt too. An attempt whose stamp is later than that deadline is not published: its temporary file is deleted, and the inbox writes `OVERDUE`. So a rename held up past the deadline by a foreign handle never publishes a progress letter that only looks valid.
 
 ### 17.5 `pending`
 
@@ -385,7 +396,8 @@ The `OPEN` line has the format of `status`, with the reviewer's next progress ti
 OPEN <request> <stage>[ late-receipt] deadline=<time>[ expired][ next-progress=<time>][ no-progress-text][ unreadable=<letter>]
 ```
 
-`INBOX none` beside an acknowledged request means that nothing extends it: the kit (slice 3) tells the model to start the inbox.
+- `next-progress=<time>` is shown only when a progress letter can really be sent then: the request is open, its live deadline has not passed, it has a receipt and a progress text. Without a text the line says `no-progress-text` instead.
+- `INBOX none` beside an acknowledged request means that nothing extends it: the kit (slice 3) tells the model to start the inbox, and to run `pending` at the start and now and then.
 
 ### 17.6 The stamp after the body (the reviewer's letters 79 and 82)
 
@@ -412,14 +424,15 @@ The stamp is then the moment right before the rename, whatever the body's size.
 
 The inbox is a process: it keeps extending from the registered text whether or not the model is still at work. This is the objection that decision 8 raises against a machine receipt.
 
-**Its bound today** is its own end (`--minutes`, default 30): a model that stops restarting it gets at most two more progress letters. The kit (slice 3) restarts the inbox only from the model's turn, never from an unattended loop.
+**Its bound:** with the life cycle of 17.4 the inbox has no end of its own, so an inbox left running after the model has stopped would extend every open request until its reply, without limit. Today's rule allows that too: the reviewer may extend any number of times. The kit (slice 3) starts the inbox only from the model's turn, but that does not stop one left behind.
 
 **The question:** should the automatic progress letters also be capped per request?
 
-**Recommendation:** yes.
+**Recommendation:** yes. A finite default changes today's rule, so it is Zoltán's explicit decision (the reviewer's letter 85).
 - A setting `progressLimit`, default 3: 80 minutes in all, with the receipt's 20.
-- `respond <request> --progress <text>` renews it, as a sign that the model is still at work.
-- After the limit: `PROGRESS-SKIPPED … limit reached`, and the requester's deadline runs out.
+- The budget is stored atomically with the progress text: the number of the last valid progress letter when the receipt was published or the budget was renewed. Every valid progress letter after it uses one up; the `progress:N` numbers stay continuous across the whole request; a restart of the inbox does not renew the budget.
+- Changing the text and renewing the budget are two contracts, so that a repeated call cannot extend by accident: `respond <request> --progress <text>` changes only the text; `respond <request> --renew` renews the budget (and may come with `--progress`). A renewal cannot reopen a live deadline that has passed.
+- After the limit: `PROGRESS-SKIPPED … limit reached`, and the live deadline runs out.
 - The requester's side does not change.
 
 ### 17.9 Names in the code (a question for Zoltán)
@@ -428,7 +441,7 @@ The XML documentation ships in the package (`tools/<tfm>/any/Forge.AI.InterCom.x
 
 **The question:** rewrite the existing ones the same way?
 
-**Recommendation:** yes. Invariant 1 covers the code, and the XML documentation makes the comments part of the package.
+**Recommendation:** yes. Invariant 1 covers the code, and the XML documentation makes the comments part of the package. The reviewer agrees (letter 85): role names in the XML that leaves in the package, and "the reviewer's letter 79" in working comments.
 
 ### 17.10 Tests, and when the slice is done
 
@@ -448,7 +461,12 @@ The XML documentation ships in the package (`tools/<tfm>/any/Forge.AI.InterCom.x
   - an unreadable own letter holds the progress letter;
   - an unmarked letter of the requester: `NEW`, then quiet after `read --as`;
   - an interruption between the text and the receipt: a text without a receipt sends nothing, and the next `respond --receipt` publishes.
-- The stamp after the body (17.6), with the guard.
+- The stamp after the body (17.6), with the guard: attempts stamped before the deadline, at it and right after it, including a fresh stamp on a later attempt before its successful rename; a body with multi-byte UTF-8 characters, where only the header's time field changes and the header keeps its byte width.
+- The reviewer's letter 85:
+  - an unreadable own final reply, before `respond --receipt` and before an automatic progress letter: once it can be read, neither publishes anything; a later file of another pair does not hold them;
+  - a reply published whose progress text cannot be deleted: the next `respond` says `CLOSED`, and no progress letter goes out;
+  - the receipt window passed without a receipt; a late receipt with the live reply time running; the live deadline passing after a late receipt: `OVERDUE`, while the requester's historical `wait` stays `NO-RECEIPT`;
+  - an old due progress letter whose publishing a foreign handle blocks, and a new request meanwhile: the new request's `REQUEST` line comes before the blocked attempt's `stuckSeconds` end.
 - `pending`: its lines and `PENDING <n>`.
 - A whole round with the requester's side unchanged: `send`, `respond --receipt`, a progress letter from the inbox, `respond --reply`, and `wait` decides `REPLY`.
 
