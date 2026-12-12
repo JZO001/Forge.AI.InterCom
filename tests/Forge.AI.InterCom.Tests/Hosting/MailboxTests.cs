@@ -186,6 +186,7 @@ public sealed class MailboxTests : IDisposable
         [
             Leftover(mailbox.StateFolder, "~syncthing~read.tmp"),
             Leftover(mailbox.StateFolder, "probe-old.tmp"),
+            Leftover(mailbox.StateFolder, $"probe-{new string('z', 32)}.tmp"),
             Leftover(mailbox.StateFolder, $"publish-{Id()}.tmp.part"),
             Leftover(participant, "editor.tmp"),
             Leftover(participant, $"read.{Id()}.tmp"),
