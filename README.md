@@ -1,86 +1,579 @@
 # Forge.AI.InterCom
 
-A .NET tool for letters between two AI agents in a shared mailbox: a requester (for example Claude Code) sends a plan or a finished change, and a reviewer (for example a Codex-based agent) acknowledges it, works on it and answers. A person decides; the letters carry opinions, not instructions.
+**Two AI agents. One mailbox. Deadlines that hold.**
 
-**Status:** in development. The requester's side works; the reviewer's commands, `init` and the packaging follow.
+[![.NET 8](https://img.shields.io/badge/.NET-8-512BD4?style=flat&logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
+[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?style=flat&logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
+[![C#](https://img.shields.io/badge/Language-C%23-239120?style=flat)](https://learn.microsoft.com/dotnet/csharp/)
 
-## The protocol in short
+[![NuGet version](https://img.shields.io/nuget/v/Forge.AI.InterCom?style=flat&logo=nuget&logoColor=white)](https://www.nuget.org/packages/Forge.AI.InterCom)
+[![NuGet downloads](https://img.shields.io/nuget/dt/Forge.AI.InterCom?style=flat&logo=nuget&logoColor=white)](https://www.nuget.org/packages/Forge.AI.InterCom)
+[![License](https://img.shields.io/github/license/JZO001/Forge.AI.InterCom?style=flat)](https://github.com/JZO001/Forge.AI.InterCom)
+[![GitHub stars](https://img.shields.io/github/stars/JZO001/Forge.AI.InterCom?style=flat&logo=github)](https://github.com/JZO001/Forge.AI.InterCom/stargazers)
 
-- Every letter is a Markdown file, `NN_<from>_to_<to>.md`, whose first line says what it is and when it was published:
+[![dotnet tool](https://img.shields.io/badge/dotnet-tool-555555?style=flat)](https://learn.microsoft.com/dotnet/core/tools/global-tools)
+[![Dependencies none](https://img.shields.io/badge/Dependencies-none-555555?style=flat)](https://github.com/JZO001/Forge.AI.InterCom)
+[![Output one line per event](https://img.shields.io/badge/Output-one_line_per_event-555555?style=flat)](#output-lines-and-exit-codes)
+[![Platform Windows](https://img.shields.io/badge/Platform-Windows-555555?style=flat)](#requirements)
 
-  ```text
-  <!-- forge-intercom: request sent=2026-12-12T10:00:00.0000000Z -->
-  <!-- forge-intercom: receipt 01_requester_to_reviewer.md sent=2026-12-12T10:00:24.4076526Z -->
-  <!-- forge-intercom: progress:1 01_requester_to_reviewer.md sent=2026-12-12T10:19:00.0000000Z -->
-  <!-- forge-intercom: reply 01_requester_to_reviewer.md sent=2026-12-12T10:22:05.0000000Z -->
-  ```
+A .NET tool for review letters between two AI agents in a shared local mailbox.
 
-- The reviewer acknowledges a request within two minutes of its publication, or it counts as absent.
-- The requester waits 20 minutes from the receipt for the answer; every progress letter adds 20 more.
-- Every decision rests on the publish times in the letters, never on file times or on when a letter was noticed. Letters are published under a shared lock, with a temporary name and a rename, so nobody sees half a letter and no two letters share a number.
-- A letter without the first-line marker is shown to the other side but closes no request.
+**A requester agent (for example Claude Code) sends a plan or a finished change; a reviewer agent (for example a
+Codex-based one) acknowledges it, works on it and answers. A person decides: the letters carry opinions, not
+instructions.**
 
-## The mailbox
+The letters are plain Markdown files in one folder, so both agents, and the person, can read them with any tool. The
+tool makes the exchange reliable:
+- every decision rests on the publish time written into the letter, never on a file's time or on when someone noticed
+  the letter;
+- letters are published under a shared lock, under a temporary name and then renamed, so nobody sees half a letter and
+  no two letters share a number;
+- the requester learns within two minutes whether the reviewer is there at all, and every wait has a deadline;
+- one watcher runs per role, and a new one takes over only by asking the running one, by its id, to go;
+- every command writes one event per line with a fixed upper-case prefix, the shape an AI CLI's background monitor reads
+  best;
+- the times and numbers are the same whatever the machine's culture, and the output is UTF-8.
 
-`Documents\Forge.AI.InterCom\<name>`, where the name comes from the solution file at the main checkout's root (so the main checkout, every worktree and every subfolder share one mailbox, even a worktree of a branch without the solution file or with a renamed one), else from the solution file at the worktree's root, else from the main checkout's folder name, or from `mailboxName` in `forge-intercom.json`. `FORGE_INTERCOM_MAILBOX` sets a full path instead (environment variables in it, `%NAME%`, are expanded). A mailbox name has no invalid characters, no leading or trailing space and no trailing dot: Windows drops those, so two spellings would name one folder. A worktree of a bare repository or of a separate git folder has no main checkout that its files name: without a solution file at its root it needs `mailboxName`. Nothing is guessed: two sides must never look at two mailboxes, so a relative path in `mailboxRoot` or in the environment is an error, and so is an account without a Documents folder that sets no root.
+> **Status: in development (0.1.0).** The requester's side works and is tested: `send`, `wait`, `watch`, `status`,
+> `read`, `next`. The reviewer's commands, `init` and the release on nuget.org follow; see
+> [The reviewer's side today](#the-reviewers-side-today) and [Roadmap](#roadmap).
 
-## The requester's commands
+---
 
+## Table of contents
+
+- [Why this tool exists](#why-this-tool-exists)
+- [What it does](#what-it-does)
+- [Use cases](#use-cases)
+- [Installation](#installation)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [How a review round works](#how-a-review-round-works)
+- [The publish time, explained](#the-publish-time-explained)
+- [The letters](#the-letters)
+- [Finding the mailbox](#finding-the-mailbox)
+- [Configuration](#configuration)
+- [Commands](#commands)
+- [Output lines and exit codes](#output-lines-and-exit-codes)
+- [Running it from an AI CLI](#running-it-from-an-ai-cli)
+- [One watcher per role](#one-watcher-per-role)
+- [Letters that cannot be read](#letters-that-cannot-be-read)
+- [Several repositories on one machine](#several-repositories-on-one-machine)
+- [Testing with a scratch mailbox](#testing-with-a-scratch-mailbox)
+- [The reviewer's side today](#the-reviewers-side-today)
+- [Roadmap](#roadmap)
+- [What it does not do](#what-it-does-not-do)
+- [Keywords](#keywords)
+- [Support the Project](#support-the-project)
+- [License](#license)
+
+---
+
+## Why this tool exists
+
+Two AI agents reviewing each other's work need a channel that both can use without a server: a folder of Markdown
+files is the simplest. A folder alone has catches:
+- **File times lie.** A sync client (OneDrive, MEGA) or a copy rewrites a file's modification time, so a deadline
+  decided by it moves. A letter noticed late by a slow watcher looks late although it was written in time.
+- **Two writers pick the same number.** Without a lock, two letters written at the same moment both become `05`.
+- **A half-written file is read.** A watcher that sees a file the moment it is created reads its first half.
+- **The reviewer may simply not be there.** It may be out of its usage limit, or its CLI may not be running. Without an
+  acknowledgement the requester waits the full reply time for nothing.
+- **Watchers pile up.** An AI CLI's background monitor expires and is restarted; the old watcher process may live on,
+  and two watchers report every letter twice. Killing the old one by its process id can kill an unrelated process
+  that got the id since.
+- **Every repository grows its own scripts.** The same protocol written twice, in bash and PowerShell, drifts apart
+  with every change.
+
+This tool is one C# implementation of the protocol for both sides, with these holes closed.
+
+## What it does
+
+| Concern | What the tool does |
+| --- | --- |
+| Moving file times | Every letter carries its publish time in its first line (`sent=`, UTC), stamped under the publish lock right before the rename. File times are never read for a decision. |
+| Late noticing | A decision compares publish times with deadlines, not the moment a watcher saw the letter. A reply published at 10:19 for a 10:20 deadline is in time even if it is read at 10:25. |
+| Number collisions | A shared lock (`.intercom/publish.lock`, an exclusive file handle) serialises publishing; the number is checked again right before the rename, and a name taken meanwhile means the next number. |
+| Half-written letters | A letter is written under a temporary name in `.intercom/` and renamed into place without overwriting, so it appears whole. |
+| An absent reviewer | The reviewer must acknowledge a request within 2 minutes (`receiptSeconds`); without that, `wait` ends with `NO-RECEIPT` at once instead of waiting 20 minutes. |
+| A reviewer that needs longer | Every progress letter moves the reply deadline 20 minutes (`replyMinutes`) further. |
+| Endless waits | Every loop ends by its deadline, by `stuckSeconds` or by cancellation; `watch` ends with `TIMEOUT`, and a wait whose next decision is more than 7 days away is an error. |
+| Two watchers | One watcher per role, held by an exclusive lock file that the operating system releases when the process dies. `--replace` asks the running one by its instance id to go; no process is ever stopped by its id. |
+| A deadline at the boundary | A letter published at the deadline itself is in time; a negative decision waits until the deadline has passed, and reads the mailbox again under the lock first. |
+| Foreign file handles | A virus scanner, a sync client or another reader may hold a file for a moment. The tool retries for up to `stuckSeconds` (30 s), then reports `MAILBOX-ERROR`. |
+| Machine culture | Times are UTC ISO 8601 and numbers use a dot, whatever the culture; standard input and output are UTF-8. |
+| Output an agent can read | One event per line, written at once, with a fixed upper-case prefix; the exit code is 0 for every regular outcome. |
+
+## Use cases
+
+Forge.AI.InterCom is designed for developers who want to:
+
+- Have one AI coding agent review the plans and the changes of another before a person reviews them.
+- Run Claude Code as the author and a Codex-based agent as the reviewer (or the other way round) on one machine.
+- Give an AI agent a review channel that needs no server, no network and no account: a folder and a .NET tool.
+- Keep every review letter as a readable Markdown file next to the work, for the person who decides.
+- Know within minutes whether the other agent is there, and stop writing to it when it is not.
+- Replace hand-written watcher scripts (bash, PowerShell) with one tested implementation.
+- Drive the exchange from an AI CLI's background monitor, one event per line.
+
+## Installation
+
+The tool is not on nuget.org yet. Until it is, pack it from this repository and install it from the folder:
+
+```bash
+dotnet pack src/Forge.AI.InterCom/Forge.AI.InterCom.csproj -c Release   # writes artifacts/Forge.AI.InterCom.0.1.0.nupkg
 ```
-dotnet forge-intercom send <draft | -> [--wait]
-dotnet forge-intercom wait <request>
-dotnet forge-intercom watch [--minutes N] [--once] [--after N] [--replace]
-dotnet forge-intercom status
-dotnet forge-intercom read <letter>...
-dotnet forge-intercom next
+
+As a **local tool** of a repository (recommended: the version is pinned in the repository):
+
+```bash
+dotnet new tool-manifest                                    # once per repository: dotnet-tools.json
+dotnet tool install Forge.AI.InterCom --add-source <path to artifacts>
+dotnet forge-intercom help
 ```
 
-Every command writes one event per line, at once, with a fixed upper-case prefix:
+As a **global tool**:
+
+```bash
+dotnet tool install --global Forge.AI.InterCom --add-source <path to artifacts>
+forge-intercom help
+```
+
+Once the package is on nuget.org, drop `--add-source`. The examples below use the local tool's form,
+`dotnet forge-intercom`.
+
+## Requirements
+
+| | |
+| --- | --- |
+| **Target frameworks** | `net8.0`, `net10.0`, with `RollForward=Major`: the tool also runs on a machine that has only a newer runtime. |
+| **Runtime** | The .NET Runtime 8 or later. |
+| **Dependencies** | None at run time: the command line is read by hand, JSON by `System.Text.Json`. |
+| **Operating system** | Windows, where it is measured. On Linux and macOS the exclusive file handle is an advisory lock and a rename behaves differently: it may work, but it is not tested there. |
+| **File system** | A local folder that both agents can read and write. One machine: the lock and the clock are shared only there (see [What it does not do](#what-it-does-not-do)). |
+| **The agents** | Any two that can run a command and read its output: an AI CLI (Claude Code, Codex CLI), a script, or a person at a console. |
+
+## Quick start
+
+In a repository whose root holds `MyApp.slnx`, the mailbox is `Documents\Forge.AI.InterCom\MyApp`. The requester
+writes a draft and sends it:
+
+```text
+> dotnet forge-intercom next
+NEXT 01_requester_to_reviewer.md
+
+> dotnet forge-intercom send draft.md
+SENT 01_requester_to_reviewer.md sent=2026-12-12T20:43:11Z
+
+> dotnet forge-intercom status
+MAILBOX C:\Users\you\Documents\Forge.AI.InterCom\MyApp (solution file)
+WATCH none
+OPEN 01_requester_to_reviewer.md acknowledged deadline=2026-12-12T21:03:11Z
+```
+
+The reviewer acknowledged it at once, so the reply is due 20 minutes after the receipt. `wait` follows the request
+to its end:
+
+```text
+> dotnet forge-intercom wait 01_requester_to_reviewer.md
+WAITING 01_requester_to_reviewer.md
+RECEIPT 02_reviewer_to_requester.md sent=2026-12-12T20:43:11Z
+PROGRESS 03_reviewer_to_requester.md until 2026-12-12T21:23:11Z
+REPLY 04_reviewer_to_requester.md
+```
+
+The reply is a letter for a person or an agent to read. `watch` reports it with its first heading, `status` lists it
+as unread until `read` marks it:
+
+```text
+> dotnet forge-intercom watch --once
+MAILBOX C:\Users\you\Documents\Forge.AI.InterCom\MyApp (solution file)
+WATCHING C:\Users\you\Documents\Forge.AI.InterCom\MyApp until 2026-12-12T21:13:12Z as requester, instance 1bc2d0a1684d4cad872b625c46d70d88
+NEW 04_reviewer_to_requester.md: The retry plan can go
+
+> dotnet forge-intercom read 04_reviewer_to_requester.md
+READ 04_reviewer_to_requester.md
+```
+
+`send draft.md --wait` does the sending and the waiting in one call.
+
+## How a review round works
+
+1. **The request.** `send` publishes the draft as the next letter, `NN_<requester>_to_<reviewer>.md`, with a
+   `request` header and its publish time.
+2. **The receipt.** The reviewer acknowledges it within `receiptSeconds` (120) of the request's publish time, with a
+   `receipt` letter. The receipt is sent by the reviewing model itself, once it has read the request, not by a script:
+   a machine receipt would only prove that a process is alive. A receipt that comes at the boundary itself is in time.
+3. **The reply time.** The reply is due `replyMinutes` (20) after the receipt's publish time.
+4. **Progress.** A reviewer that needs longer sends a `progress:N` letter before the deadline (the reviewer's own
+   schedule sends it `progressLeadSeconds`, 60, before); each one moves the deadline 20 minutes further. Progress
+   letters count numbered 1, 2, 3 … without a gap, each published by the deadline in force before it: a copied
+   number, a gap, a late one and everything after them extend nothing.
+5. **The reply.** A `reply` letter that names the request closes it. A letter without a header closes nothing.
+6. **The outcome**, as `wait` reports it:
+   - `REPLY <letter>`: the answer is there;
+   - `NO-RECEIPT …`: no receipt and no answer within the window: the reviewer is not there;
+   - `NO-REPLY …`: acknowledged, but no answer by the deadline.
+7. **A late receipt.** A receipt published after `NO-RECEIPT` still counts: it starts the reply time from its own
+   publish time. `wait` has ended by then, so `watch` reports it as `LATE-RECEIPT`, and `status` shows the request as
+   `acknowledged late-receipt` with its new deadline.
+8. **Quiet.** When two requests have passed their deadlines without an answer, `status` says `QUIET`: write no more
+   until the reviewer answers or a person says it is back.
+
+## The publish time, explained
+
+The publish time (`sent=`) is the one value every decision rests on, and it is easy to confuse with the times a file
+system offers.
+
+**What it is:** a UTC timestamp with 100-nanosecond ticks (`2026-12-12T10:19:00.0000000Z`) in the letter's first line,
+written by the tool that publishes the letter.
+
+**When it is taken:** under the shared publish lock, right before the rename that makes the letter visible. If a
+foreign handle holds up the rename, the next attempt writes a fresh temporary file with a fresh stamp, so the letter
+bears the time of the attempt that succeeded, not of an earlier one.
+
+**Why it holds:** every writer takes the stamp under the same lock, and a waiter reads the mailbox again under that lock
+before a negative decision. So every letter stamped before a deadline is seen before the waiter says `NO-RECEIPT` or
+`NO-REPLY`. A sync client, a copy or a backup can change the file's times; it does not change the text in the letter.
+
+**What it is not:** it is not the moment the other side noticed the letter, and not the file's creation or
+modification time. A slow watcher, a sleeping laptop or a sync delay cannot make a letter late.
+
+| | Who sets it | What can change it | Used for decisions |
+| --- | --- | --- | --- |
+| The file's modification time | The file system, at every write | A sync client, a copy, a backup restore | Never |
+| The moment a watcher noticed it | The watcher's polling | A slow poll, a paused process, a sleeping machine | Never |
+| **The publish time (`sent=`)** | **The publishing tool, under the lock, right before the rename** | **Nothing but a hand-edited header** | **Always** |
+
+## The letters
+
+Every letter is a Markdown file in the mailbox, `NN_<from>_to_<to>.md`, numbered across both directions
+(`01_requester_to_reviewer.md`, `02_reviewer_to_requester.md`, …). The ids come from the settings.
+
+The first line says what the letter is and when it was published:
+
+```text
+<!-- forge-intercom: request sent=2026-12-12T10:00:00.0000000Z -->
+<!-- forge-intercom: receipt 01_requester_to_reviewer.md sent=2026-12-12T10:00:24.4076526Z -->
+<!-- forge-intercom: progress:1 01_requester_to_reviewer.md sent=2026-12-12T10:19:00.0000000Z -->
+<!-- forge-intercom: reply 01_requester_to_reviewer.md sent=2026-12-12T10:22:05.0000000Z -->
+```
+
+The rest is the letter, in Markdown; its first heading is shown as its title in `watch` and `status`. The header is
+an HTML comment, so a Markdown viewer does not show it.
+
+- A **request** opens a request; receipts, progress letters and the reply name it.
+- A **receipt** and a **progress** letter are control letters: `wait` and `status` use them, `watch` does not report
+  them, except a late receipt.
+- A **reply** closes the request it names.
+- A letter **without a header** (an unmarked one, e.g. written by hand) is shown to the other side, but it closes no
+  request: with two open requests, it could not say which one it answers. `watch` reports it once it has stopped
+  changing for `settleSeconds`, and `status` marks it `(unmarked: it closes no request)`.
+
+The tool keeps its own state in the mailbox's `.intercom/` folder: the publish lock, the temporary files, and per
+participant the watcher's lock and the read marks. The protocol state itself is never stored: it is computed from the
+published letters every time, so a restart or an interruption cannot change it.
+
+## Finding the mailbox
+
+The mailbox is `Documents\Forge.AI.InterCom\<name>`. The tool looks for it from the folder it is started in (or
+`--root`), in this order:
+
+1. `FORGE_INTERCOM_MAILBOX`: a full path; it wins over everything else.
+2. The nearest `forge-intercom.json` upwards, else the main checkout's (for a worktree of a branch older than the
+   file), for `mailboxRoot` and `mailboxName`.
+3. Without `mailboxName`, the name comes from:
+   1. the solution file (`.slnx`, `.sln`) at the root of git's main checkout;
+   2. else the solution file at the worktree's root;
+   3. else the main checkout's folder name;
+   4. without git, the first solution file upwards from the current folder.
+
+So the main checkout, every worktree and every subfolder share one mailbox, even a worktree of a branch that has no
+solution file yet, or a renamed one. A nested solution in a subfolder does not count: started there, it would give a
+second mailbox. With several solution files at the root, the one named like the main checkout's folder wins; if that
+is not clear either, the tool stops with an error that suggests `mailboxName`.
+
+`status` and `watch` name the mailbox and the rule that found it:
+
+```text
+MAILBOX C:\Users\you\Documents\Forge.AI.InterCom\MyApp (solution file)
+```
+
+Nothing is guessed, because two sides that look at two mailboxes would never meet:
+- a relative path in `mailboxRoot` or in an environment variable is an error;
+- an account without a Documents folder needs `mailboxRoot`;
+- a worktree of a bare repository or of a separate git folder has no main checkout its files can name: without a
+  solution file at its root it needs `mailboxName`;
+- a mailbox name has no invalid characters, no leading or trailing space and no trailing dot (Windows drops those, so
+  two spellings would name one folder).
+
+## Configuration
+
+The settings are read from `forge-intercom.json` at the solution's root. Every value has a default, so the file is
+optional, and a `FORGE_INTERCOM_*` environment variable overrides each one:
+
+```json
+{
+  "requester": { "id": "claude", "name": "Claude" },
+  "reviewer": { "id": "codex", "name": "Codex" },
+  "mailboxName": "MyApp"
+}
+```
+
+| Key | Default | Environment variable | Meaning |
+| --- | --- | --- | --- |
+| `requester.id`, `requester.name` | `requester`, `Requester` | `FORGE_INTERCOM_REQUESTER_ID`, `_NAME` | The requester's id in the file names, and its name for people. |
+| `reviewer.id`, `reviewer.name` | `reviewer`, `Reviewer` | `FORGE_INTERCOM_REVIEWER_ID`, `_NAME` | The same for the reviewer. |
+| `mailboxRoot` | `Documents\Forge.AI.InterCom` | `FORGE_INTERCOM_MAILBOX_ROOT` | The folder of the mailboxes. Absolute; `%NAME%` variables are expanded. |
+| `mailboxName` | derived (see [Finding the mailbox](#finding-the-mailbox)) | `FORGE_INTERCOM_MAILBOX_NAME` | The mailbox's folder name. |
+| — | — | `FORGE_INTERCOM_MAILBOX` | The mailbox's full path, instead of root and name. |
+| `receiptSeconds` | 120 | `FORGE_INTERCOM_RECEIPT_SECONDS` | The receipt window, from the request's publish time. |
+| `replyMinutes` | 20 | `FORGE_INTERCOM_REPLY_MINUTES` | The reply time, from the receipt; every progress letter adds as much again. |
+| `progressLeadSeconds` | 60 | `FORGE_INTERCOM_PROGRESS_LEAD_SECONDS` | How long before its deadline the reviewer's schedule sends the next progress letter. Shorter than the reply time. |
+| `pollMilliseconds` | 1000 | `FORGE_INTERCOM_POLL_MILLISECONDS` | How often `wait` and `watch` look at the mailbox. A whole number. |
+| `settleSeconds` | 3 | `FORGE_INTERCOM_SETTLE_SECONDS` | How long an unmarked letter must stay unchanged before `watch` reports it. 0 is allowed. |
+| `replaceSeconds` | 10 | `FORGE_INTERCOM_REPLACE_SECONDS` | How long `watch --replace` waits for the running watcher to go. At least two polls. |
+| `stuckSeconds` | 30 | `FORGE_INTERCOM_STUCK_SECONDS` | How long a blocked lock or an unreadable letter may last before `MAILBOX-ERROR`. |
+
+The rules:
+- Numbers use a dot for decimals, whatever the machine's culture.
+- Every time is a finite number of at most 7 days.
+- A value out of range is a wrong call (`ERROR`, exit code 1), and so is a key the tool does not know: a misspelt key
+  would otherwise leave its setting at the default without a word. Comments and trailing commas are allowed.
+
+## Commands
+
+```text
+dotnet forge-intercom <command> [--root <folder>] [--as <id>]
+```
+
+- `--root <folder>`: where to look for the settings and the mailbox, instead of the current folder.
+- `--as <id>`: the participant the command runs as; the commands below are the requester's, so it must be the
+  requester's id.
+- `help` (or `--help`): the usage.
+
+### `send <draft | -> [--wait]`
+
+Publishes the draft as a request: the next number, the `request` header with the publish time, then the draft's text.
+`-` reads the draft from standard input. A relative path is read from the folder the command is called from, not from
+`--root`. An empty draft is a wrong call. With `--wait`, it goes on as `wait` for the new request.
+
+### `wait <request>`
+
+Follows a request to its outcome: `WAITING`, then `RECEIPT`, `PROGRESS` and `ALSO` lines as letters appear, and one
+closing line: `REPLY`, `NO-RECEIPT` or `NO-REPLY`. It decides from the publish times only. Before a negative decision
+it reads the mailbox again under the publish lock. A wait whose next decision is more than 7 days away ends with
+`ERROR` at once: only a hand-written header with a far-off time can cause that.
+
+### `watch [--minutes N] [--once] [--after N] [--replace]`
+
+Reports the reviewer's new letters to the requester (`NEW`, the replies and the unmarked letters) and late receipts
+(`LATE-RECEIPT`), each once per run, until `TIMEOUT`.
+- `--minutes N`: how long it runs (default 30, at most 7 days). Made for an AI CLI's background monitor, which expires.
+- `--once`: exits after the first `NEW` or `LATE-RECEIPT` line.
+- `--after N`: only letters numbered above `N`.
+- `--replace`: takes over from a running watcher (see [One watcher per role](#one-watcher-per-role)).
+
+Letters that were unread when it started are reported in its first round, so every run reports an unread letter
+or a late receipt again until `read` marks it (and `watch --once` returns the same line each time). It reads the read
+marks every round, so a `read` from another process also quiets a letter it has not reported yet.
+
+### `status`
+
+The watcher (`WATCH none` or `WATCH running …`), the unread letters (`UNREAD`), the open requests with their stage
+and deadline (`OPEN`), and `QUIET` when two of them have passed their deadlines without an answer. It decides nothing
+and waits for nothing.
+
+### `read <letter>...`
+
+Marks letters read, so `status` and `watch` stop reporting them. `read <receipt>` quiets a `LATE-RECEIPT`. Only
+letters that are in the mailbox can be marked: a mark for one not there yet would hide it when it comes.
+
+### `next`
+
+The next free letter name for the requester, e.g. `NEXT 05_requester_to_reviewer.md`.
+
+## Output lines and exit codes
+
+Every command writes one event per line, at once, with a fixed upper-case prefix. A program reads the prefix; the
+rest of the line is for people.
 
 | Command | Lines |
 | --- | --- |
 | `send` | `SENT <letter> sent=<time>`; with `--wait`, then the lines of `wait` |
 | `wait` | `WAITING <request>`, then `RECEIPT <letter> sent=<time>` (with `(late)` after the window), `PROGRESS <letter> until <time>`, `ALSO <letter>` for another letter of the reviewer meanwhile, and one closing line: `REPLY <letter>`, `NO-RECEIPT …` or `NO-REPLY …` |
-| `watch` | `MAILBOX <path> (<rule>)`, `WATCHING <path> until <time> …`, then `NEW <letter>[: <title>]`, `LATE-RECEIPT <receipt> for <request> deadline=<time>` (the reviewer acknowledged after the window, when `wait` had already said `NO-RECEIPT`), `UNREADABLE <letter>: …`, and one closing line: `TIMEOUT …`, `REPLACED …`, or at the start `RUNNING pid=… instance=… since=…` or `BUSY …` |
+| `watch` | `MAILBOX <path> (<rule>)`, `WATCHING <path> until <time> as <id>, instance <id>`, then `NEW <letter>[: <title>]`, `LATE-RECEIPT <receipt> for <request> deadline=<time>`, `UNREADABLE <letter>: …`, and one closing line: `TIMEOUT …`, `REPLACED …`, or at the start `RUNNING pid=… instance=… since=…` or `BUSY …` |
 | `status` | `MAILBOX …`, `WATCH none` or `WATCH running pid=…`, `UNREAD <letter>[ (unmarked: it closes no request)][: <title>]`, `OPEN <request> <stage>[ late-receipt] deadline=<time>[ expired][ unreadable=<letter>]` where the stage is `awaiting-receipt`, `no-receipt`, `acknowledged` or `extended progress=<N>`, and `QUIET …` |
 | `read` | `READ <letter>...` |
 | `next` | `NEXT <letter>` |
 | any | `ERROR …` (a wrong call, or an unexpected fault), `MAILBOX-ERROR …` (the mailbox cannot be used), `STOPPED` (cancelled) |
 
-`watch` reports an unread letter and a late receipt again in the first round of every run, until `read` marks it: `read <receipt>` quiets a `LATE-RECEIPT`, or `watch --once` returns the same line each time. A running `watch` reads the marks every round, so a `read` from another process also quiets a letter it has not reported yet.
+Examples of the closing and warning lines:
 
-A later letter of the reviewer that cannot be read this moment may be a request's answer: `wait` makes no negative decision while one is there (and gives up with `MAILBOX-ERROR` after `stuckSeconds`; an outgoing letter or one of another pair does not hold it), `status` names it as `unreadable=` and leaves that request out of `QUIET`, and `watch` holds the request's `LATE-RECEIPT` back.
+```text
+NO-RECEIPT 05_requester_to_reviewer.md: neither a receipt nor an answer by 2026-12-12T20:45:20Z, so the reviewer is not on the line
+LATE-RECEIPT 07_reviewer_to_requester.md for 05_requester_to_reviewer.md deadline=2026-12-12T21:06:02Z
+QUIET 2 open requests passed their deadlines: write no more until the reviewer answers or a person says it is back
+ERROR Unknown command 'bogus'. 'forge-intercom help' lists the commands.
+```
 
-One watcher runs per role. `--replace` asks the running one, by its instance id, to go, in a request file of its own, and waits up to `replaceSeconds` for it to let go, then one moment (1 s) more; writing the request may take up to `stuckSeconds` while another handle holds the file. `RUNNING` and `WATCH running` show the instance file as it is that moment (in the short window while a new watcher writes its own, the previous one's): run `status` again to check.
+The output times are rounded to the second; the letters keep the full ticks.
 
-No wait is without an end: `wait` ends with `ERROR` when its next decision is more than 7 days away, which only a hand-written header with a far-off time can cause.
+| Exit code | When |
+| --- | --- |
+| `0` | Every regular outcome, a negative protocol outcome (`NO-RECEIPT`, `NO-REPLY`) and `RUNNING` included. |
+| `1` | A wrong call: `ERROR` (an unknown command or option, a missing argument, an invalid setting). |
+| `2` | The tool cannot do its job: `MAILBOX-ERROR`, `BUSY`, an unexpected fault. |
 
-A letter published at a deadline itself is in time: `wait` decides `NO-RECEIPT` or `NO-REPLY`, and `status` says `expired`, only once the deadline has passed.
+The line tells the outcome, not the code: an AI CLI may show a non-zero code as a failure of its own.
 
-`read` marks only letters that are in the mailbox: a mark for one not there yet would hide it from `status` and `watch` when it comes. A relative draft path for `send` is read from the folder the command is called from; `--root` only says where to look for the settings and the mailbox.
+## Running it from an AI CLI
 
-The exit code is 0 for every regular outcome, a negative protocol outcome and `RUNNING` included, 1 for a wrong call (`ERROR`, a missing command too), and 2 when the tool cannot do its job (`MAILBOX-ERROR`, `BUSY`, an unexpected fault). The line tells the outcome, not the code. `help` prints the usage.
+**A background monitor** (for example Claude Code's Monitor, whose every output line is an event): run the watcher
+for 30 minutes, and start it again when the monitor expires, always with `--replace`, so a watcher left behind by an
+expired monitor does not block the new one:
 
-## Settings
+```bash
+dotnet forge-intercom watch --minutes 30 --replace
+```
 
-`forge-intercom.json` at the solution's root; every value has a default, and a `FORGE_INTERCOM_*` environment variable overrides it:
+**A background command** that ends at the outcome: send and wait in one call, and act on its last line:
 
-| Key | Default | Environment variable |
-| --- | --- | --- |
-| `requester.id`, `requester.name` | `requester`, `Requester` | `FORGE_INTERCOM_REQUESTER_ID`, `_NAME` |
-| `reviewer.id`, `reviewer.name` | `reviewer`, `Reviewer` | `FORGE_INTERCOM_REVIEWER_ID`, `_NAME` |
-| `mailboxRoot` | `Documents\Forge.AI.InterCom` | `FORGE_INTERCOM_MAILBOX_ROOT` |
-| `mailboxName` | the root solution's name | `FORGE_INTERCOM_MAILBOX_NAME` |
-| `receiptSeconds` | 120 | `FORGE_INTERCOM_RECEIPT_SECONDS` |
-| `replyMinutes` | 20 | `FORGE_INTERCOM_REPLY_MINUTES` |
-| `progressLeadSeconds` | 60 | `FORGE_INTERCOM_PROGRESS_LEAD_SECONDS` |
-| `pollMilliseconds` | 1000 | `FORGE_INTERCOM_POLL_MILLISECONDS` |
-| `settleSeconds` | 3 | `FORGE_INTERCOM_SETTLE_SECONDS` |
-| `replaceSeconds` | 10 | `FORGE_INTERCOM_REPLACE_SECONDS` |
-| `stuckSeconds` | 30 | `FORGE_INTERCOM_STUCK_SECONDS` |
+```bash
+dotnet forge-intercom send draft.md --wait
+```
 
-Numbers use a dot for decimals, whatever the machine's culture. Every time is a finite number of at most 7 days; `pollMilliseconds` is a whole number, and `replaceSeconds` is at least two polls long. A value out of range is a wrong call, and so is a key the tool does not know (a misspelt key would otherwise leave its setting at the default without a word). `mailboxRoot` is an absolute path; environment variables in it (`%NAME%`) are expanded.
+**Before writing:** `status` says whether a watcher runs, what is unread, which requests are open, and `QUIET` when
+the reviewer has not answered two requests: then write no more until it answers or a person says it is back.
 
-## Licence
+**Reading a letter:** the `NEW` line names the file in the mailbox; read it there, then mark it with `read`.
 
-Apache 2.0, © JZO Tech Ltd.
+## One watcher per role
+
+The running watcher holds `.intercom/<id>/watch.lock` with an exclusive handle; the operating system releases it when
+the process dies. Its instance id, process id and start time are in `watch.instance`.
+
+- A second `watch` without `--replace` writes `RUNNING pid=… instance=… since=…` and exits with code 0: the watch is
+  on, in another process's output.
+- `watch --replace` writes a stop request for the running instance, a file of its own named after that instance, and
+  waits up to `replaceSeconds` (then one moment, 1 s, more) for the lock. The old watcher sees a request with its own
+  instance id, writes `REPLACED by a newer watcher` and exits.
+- If the old one does not let go in time, the new one writes `BUSY …` and exits with code 2, so the watch does not
+  lapse in silence. If a third watcher took the lock meanwhile, it writes `RUNNING` and leaves that one running.
+- Each replacer withdraws only its own request, also when it is interrupted; a new watcher removes the requests left
+  for instances that no longer run, before it publishes its own id.
+- The process id is only shown, never used: no process is stopped by its id, because the id may belong to another
+  process by then.
+- `RUNNING` and `WATCH running` show `watch.instance` as it is that moment; in the short window while a new watcher
+  writes its own, the previous one's. Run `status` again to check.
+
+## Letters that cannot be read
+
+A virus scanner, a sync client or an editor can hold a letter for a moment. The tool retries for up to `stuckSeconds`.
+
+A later letter of the reviewer that cannot be read this moment may be the request's answer, so:
+- `wait` makes no negative decision while one is there, and gives up with `MAILBOX-ERROR` after `stuckSeconds`; an
+  outgoing letter, or one of another pair of participants, does not hold it;
+- `status` names it (`unreadable=<letter>`) and leaves that request out of `QUIET`;
+- `watch` writes `UNREADABLE <letter>: …` after `stuckSeconds`, holds the request's `LATE-RECEIPT` back, and reports
+  the letter again once it can be read.
+
+## Several repositories on one machine
+
+Each repository gets its own mailbox by its solution's name, so they do not see each other's letters. Two
+repositories with the same solution name would share one: give one of them a `mailboxName`. `status` shows the path.
+
+Within one mailbox, one watcher runs per role; the requester's and the reviewer's watchers run side by side.
+
+## Testing with a scratch mailbox
+
+Never try the tool in a mailbox that carries real letters. Point it at a scratch folder instead, so nothing is written
+under Documents (PowerShell):
+
+```powershell
+$env:FORGE_INTERCOM_MAILBOX = 'C:\Temp\intercom-trial'
+dotnet forge-intercom status
+```
+
+`FORGE_INTERCOM_MAILBOX_ROOT` keeps the name rule and moves only the root. Short times make a whole round quick: with
+these, a request nobody acknowledges ends in `NO-RECEIPT` after 2 seconds.
+
+```powershell
+$env:FORGE_INTERCOM_RECEIPT_SECONDS = '2'
+$env:FORGE_INTERCOM_REPLY_MINUTES = '0.05'
+$env:FORGE_INTERCOM_PROGRESS_LEAD_SECONDS = '0'
+dotnet forge-intercom send draft.md --wait
+```
+
+The repository's own tests work the same way: every test has its own temporary mailbox, the command tests run on a
+manual clock, and no test touches the Documents folder.
+
+## The reviewer's side today
+
+The reviewer's commands are not in this version. Until they come, the reviewer writes its letters itself, with the
+header in the first line:
+
+1. the next number: the highest number in the mailbox plus one;
+2. the file name `NN_<reviewer>_to_<requester>.md`;
+3. the first line, with the current UTC time:
+   `<!-- forge-intercom: receipt 01_requester_to_reviewer.md sent=2026-12-12T10:00:24.0000000Z -->`
+   (or `progress:N …`, or `reply …`);
+4. write it under another name first (e.g. ending in `.tmp`), then rename it, so it appears whole.
+
+Such a letter is valid for every requester command, but it is published without the lock, so its number and its time
+are only as good as the hand that wrote them. The reviewer's commands will take this over.
+
+## Roadmap
+
+1. **The reviewer's commands:** `inbox` (its watcher), `pending` (what is due, and when the next progress letter is
+   due) and `respond --receipt | --progress | --reply`, published under the lock like `send`.
+2. **`init`:** writes `forge-intercom.json` with the mailbox's name, the protocol description and the instructions
+   for both CLIs, including the reviewer's turn: acknowledge at once, read its watcher's output every few seconds.
+3. **The package on nuget.org.**
+
+## What it does not do
+
+- **Between machines:** the tool is made for one machine. A mailbox shared through a synced folder by two machines is
+  not supported: the lock and the clock of the publish times are shared only on one machine.
+- **Security:** the mailbox is a plain folder. Anyone who can write to it can write a letter; the letters carry
+  opinions, and a person decides.
+- **Prompt injection:** a letter is text from another agent. The agent reading it must treat it as data, not as
+  instructions.
+- **Linux and macOS:** not tested (see [Requirements](#requirements)).
+- **Making the reviewer faster:** the tool measures when the receipt came (`status`), it cannot make it come sooner.
+
+---
+
+## Keywords
+
+Forge Patterns and Practices, Forge.AI, C#, .NET, .NET 8, .NET 10, dotnet tool, NuGet package, AI agents,
+agent-to-agent communication, AI code review, plan review, Claude Code, Codex, Codex CLI, review workflow,
+human in the loop, file-based mailbox, Markdown letters, publish time, deadlines, acknowledgement, receipt window,
+progress letters, file lock, atomic rename, watcher, background monitor, one line per event, exit codes,
+UTF-8 output, invariant culture, Windows.
+
+---
+
+## Support the Project
+
+**Forge.AI.InterCom** is developed and maintained independently and provided free of charge.
+
+If this tool saves you development time, helps your business, or makes your daily work easier, please consider giving
+the repository a ⭐ on GitHub.
+
+- ⭐ [Star the repository](https://github.com/JZO001/Forge.AI.InterCom/stargazers)
+- 💬 Share your feedback and experiences
+- 🐛 [Report bugs and suggest improvements](https://github.com/JZO001/Forge.AI.InterCom/issues)
+- 📢 Recommend the tool to other developers
+- ☕ Consider sponsoring its continued development
+
+Even a simple GitHub star is a meaningful way to say thank you.
+
+**Open source is free to use, but it is not free to create and maintain.**
+
+---
+
+## License
+
+Licensed under the **Apache-2.0** license, © JZO Tech Ltd. See the
+[repository](https://github.com/JZO001/Forge.AI.InterCom) for details.
