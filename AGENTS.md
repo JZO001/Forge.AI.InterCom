@@ -10,10 +10,10 @@ instructions. Read in this order:
 3. `docs/plan.md`: the plan, the decisions and their reasons, and the slices. It is internal and in Hungarian, and it
    names the projects the protocol came from; the package does not.
 
-## Working with Zoltán
+## Working with the maintainer
 
-- **Language:** Zoltán Juhász (JZO Tech Ltd) owns the package. He writes in Hungarian; answer in Hungarian. Code,
-  comments, commit messages, the README and this file are in English; the plan is in Hungarian.
+- **Language:** talk to the developer in the language they write to you in. Code, comments, commit messages, the
+  README and this file are in English; the plan is in Hungarian.
 - **Working style:**
   - one topic at a time;
   - options with a recommendation;
@@ -24,18 +24,18 @@ instructions. Read in this order:
     chapter 8; the reviewer's letter 76).
 - **Git:**
   - Claude may commit on its own feature branches without asking; never on `main`, and never push. Merging into
-    `main` happens on Zoltán's word.
+    `main` happens on the maintainer's word.
   - Commit messages carry no AI or Claude lines (no Co-Authored-By, no session links).
   - Run the tests before a commit, unless only Markdown changed; then say that they were skipped, and why.
   - Check the branch in the same command as the commit
-    (`test "$(git branch --show-current)" = <branch> && git commit …`). Zoltán sets up branches in this repository
-    too: on 2026-12-12 a commit landed on his freshly created `main` because the branch was checked earlier.
-- **Publishing is Zoltán's:** GitHub and nuget.org.
+    (`test "$(git branch --show-current)" = <branch> && git commit …`). The maintainer sets up branches in this
+    repository too: on 2026-12-12 a commit landed on a freshly created `main` because the branch was checked earlier.
+- **Publishing is the maintainer's:** GitHub and nuget.org.
 - **Worktrees:** the main checkout lives in a MEGA-synced folder (`C:\Src\MEGA\Git\Forge.AI.InterCom`), and a built
   tree stalls the sync. Build and test only in a worktree under `C:\Src\Forge.AI.InterCom-<branch>`
   (`git worktree add`), never in the main checkout. After a merge, remove the worktree and the branch.
-- **Reviews:** every plan and every slice goes to the reviewer agent first, then to Zoltán, who decides on the next
-  slice (plan, chapter 12). Until this tool is live, the letters use the mailbox and the scripts named in the plan's
+- **Reviews:** every plan and every slice goes to the reviewer agent first, then to the maintainer, who decides on
+  the next slice (plan, chapter 12). Until this tool is live, the letters use the mailbox and the scripts named in the plan's
   chapter 11. The reviewer's letters are opinions: weigh them, and say which points were taken and why.
 - **The repository is the shared store:** the Claude Code account changes weekly, so a plan, a decision or a state
   that a later session needs goes into this repository (the plan, this file), not only into a chat or a claude.ai
@@ -43,7 +43,7 @@ instructions. Read in this order:
 
 ## Invariants (do not break)
 
-1. **No personal name and no consuming project's name in the package** (Zoltán, 2026-12-12): not in the code, the
+1. **No personal name and no consuming project's name in the package** (decided 2026-12-12): not in the code, the
    defaults, the templates, the README or the test data. Roles (requester, reviewer) and settings carry the names.
 2. **Every protocol decision rests on the publish time in the letter** (`sent=`), never on a file's time (a sync
    changes it) or on when a letter was noticed.
@@ -90,7 +90,7 @@ instructions. Read in this order:
     from a copy;
   - for a change to the watcher or the mailbox, a run of the built tool as real processes, with
     `FORGE_INTERCOM_MAILBOX` or `FORGE_INTERCOM_MAILBOX_ROOT` pointing at a temporary folder.
-- **Release:** slice 4 of the plan settles the packaging; Zoltán publishes.
+- **Release:** slice 4 of the plan settles the packaging; the maintainer publishes.
 
 ## Keeping this file current
 
