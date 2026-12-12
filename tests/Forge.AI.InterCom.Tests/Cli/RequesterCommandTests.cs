@@ -484,6 +484,33 @@ public sealed class RequesterCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Status_ALetterUnreadableInTheLookUnderTheLock_ShouldNotCountForQuiet()
+    {
+        // A later letter of the reviewer that cannot be read may be the answer: the look under the lock leaves its
+        // requests out of QUIET too, not only the first look.
+        await SendAsync();
+        await SendAsync();
+        _clock.Now = At(3);
+        Task<(int ExitCode, IReadOnlyList<string> Lines)> status;
+        FileStream held;
+        using (TakePublishLock())
+        {
+            status = _tool.RunAsync("status");
+            await Task.Delay(300);
+            held = new FileStream(Path.Combine(_box, "03_reviewer_to_requester.md"), FileMode.CreateNew,
+                FileAccess.ReadWrite, FileShare.None);
+        }
+
+        IReadOnlyList<string> lines;
+        await using (held)
+        {
+            lines = (await status.WaitAsync(Patience)).Lines;
+        }
+
+        lines.ShouldNotContain(line => line.StartsWith("QUIET", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Status_WhileThePublishLockStaysTaken_ShouldLeaveQuietOut()
     {
         // The reviewer, letter 91: without a look under the lock, the line that stops the requester is left out; the

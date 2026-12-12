@@ -358,6 +358,7 @@ public sealed class WatcherSlotTests : IDisposable
             Leftover(_folder, $"read.{Id()}.tmp"),
             Leftover(_folder, $"watch.stop.not-an-id.{Id()}.{Id()}.tmp"),
             Leftover(_folder, $"watch.stop.{Id()}.{Id()}.copy.{Id()}.tmp"),
+            Leftover(_folder, $"watch.stop.{Id()}.{Id()}.tmp"),
             Leftover(Path.Combine(_folder, "progress"), $"watch.instance.{Id()}.tmp"),
         ];
 
