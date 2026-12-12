@@ -7,6 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <Authors>Zoltan Juhasz</Authors>
     <Company>JZO Tech Ltd</Company>
     <Copyright>Copyright (c) 2026 JZO Tech Ltd</Copyright>
   </PropertyGroup>

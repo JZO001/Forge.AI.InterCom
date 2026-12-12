@@ -45,6 +45,8 @@ instructions. Read in this order:
 
 1. **No personal name and no consuming project's name in the package** (decided 2026-12-12): not in the code, the
    defaults, the templates, the README or the test data. Roles (requester, reviewer) and settings carry the names.
+   The package's metadata is the exception: `Directory.Build.props` names the author, the company and the
+   copyright holder.
 2. **Every protocol decision rests on the publish time in the letter** (`sent=`), never on a file's time (a sync
    changes it) or on when a letter was noticed.
 3. **The publish time is stamped under the shared publish lock, right before the rename,** and a waiter reads the
