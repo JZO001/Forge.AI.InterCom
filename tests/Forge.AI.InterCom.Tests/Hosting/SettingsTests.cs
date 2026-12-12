@@ -110,6 +110,16 @@ public sealed class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void AMisspeltKey_ShouldBeAWrongCall()
+    {
+        // Ignored, it would leave the setting at its default without a word.
+        var file = _temp.WriteFile("forge-intercom.json", """{ "recieptSeconds": 5 }""");
+
+        Should.Throw<InterComException>(() => Settings.Load(file, Environment([]))).Message
+            .ShouldContain("recieptSeconds");
+    }
+
+    [Fact]
     public void ANonFiniteNumberInTheFile_ShouldBeAWrongCall()
     {
         var file = _temp.WriteFile("forge-intercom.json", """{ "stuckSeconds": 1e400 }""");

@@ -6,9 +6,11 @@ namespace Forge.AI.InterCom.Cli;
 /// <summary>A command's setting: the settings, the mailbox, and the participant the command runs as.</summary>
 internal sealed class Session
 {
-    private Session(ToolContext context, Settings settings, MailboxLocation location, Participant me)
+    private Session(ToolContext context, string callerDirectory, Settings settings, MailboxLocation location,
+        Participant me)
     {
         Context = context;
+        CallerDirectory = callerDirectory;
         Settings = settings;
         Location = location;
         Me = me;
@@ -16,6 +18,10 @@ internal sealed class Session
     }
 
     public ToolContext Context { get; }
+
+    /// <summary>The folder the command was called from: a relative path on the command line (a draft) is read
+    /// against it, not against <c>--root</c>, which only says where to look for the settings and the mailbox.</summary>
+    public string CallerDirectory { get; }
 
     public Settings Settings { get; }
 
@@ -53,7 +59,7 @@ internal sealed class Session
                 $"--as {asId}: this command is the requester's, '{settings.Requester.Id}'.");
         }
 
-        return new Session(startContext, settings, location, settings.Requester);
+        return new Session(startContext, context.StartDirectory, settings, location, settings.Requester);
     }
 
     public void Line(string line) => Output.Line(Context.Out, line);

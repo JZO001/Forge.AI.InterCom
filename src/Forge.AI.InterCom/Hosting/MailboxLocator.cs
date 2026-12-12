@@ -49,8 +49,9 @@ internal static class MailboxLocator
     {
         if (context.Environment("FORGE_INTERCOM_MAILBOX") is { Length: > 0 } explicitPath)
         {
-            return new MailboxLocation(Absolute(explicitPath, "FORGE_INTERCOM_MAILBOX"), settingsFile,
-                "FORGE_INTERCOM_MAILBOX");
+            return new MailboxLocation(
+                Absolute(Environment.ExpandEnvironmentVariables(explicitPath), "FORGE_INTERCOM_MAILBOX"),
+                settingsFile, "FORGE_INTERCOM_MAILBOX");
         }
 
         var root = settings.MailboxRoot is { Length: > 0 } configuredRoot
@@ -151,9 +152,13 @@ internal static class MailboxLocator
 
     private static string CheckName(string name)
     {
-        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name is "." or "..")
+        // Windows drops a trailing dot or space from a folder name: two spellings would name one folder.
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name is "." or ".." ||
+            string.IsNullOrWhiteSpace(name) || name != name.Trim() || name.EndsWith('.'))
         {
-            throw InterComException.WrongCall($"'{name}' cannot be a mailbox folder name.");
+            throw InterComException.WrongCall(
+                $"'{name}' cannot be a mailbox folder name: no invalid characters, no leading or trailing space, " +
+                "no trailing dot.");
         }
 
         return name;
@@ -221,8 +226,13 @@ internal static class MailboxLocator
                 return folder;
             }
 
-            var common = Path.TrimEndingDirectorySeparator(
-                Path.GetFullPath(File.ReadLines(commonFile).First().Trim(), gitDir));
+            var commonLine = File.ReadLines(commonFile).FirstOrDefault()?.Trim();
+            if (string.IsNullOrEmpty(commonLine))
+            {
+                return null;
+            }
+
+            var common = Path.TrimEndingDirectorySeparator(Path.GetFullPath(commonLine, gitDir));
             return Path.GetFileName(common) == ".git" ? Path.GetDirectoryName(common) : null;
         }
     }

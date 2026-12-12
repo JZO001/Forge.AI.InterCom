@@ -31,7 +31,7 @@ internal static class RequesterCommands
         }
         else
         {
-            var path = Path.GetFullPath(draft, session.Context.StartDirectory);
+            var path = Path.GetFullPath(draft, session.CallerDirectory);
             body = File.Exists(path)
                 ? await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)
                 : throw InterComException.WrongCall($"No draft at {path}.");
@@ -380,6 +380,14 @@ internal static class RequesterCommands
         }
 
         session.Mailbox.EnsureUsable();
+        var present = session.Mailbox.ReadLetters().Select(letter => letter.FileName).ToHashSet(StringComparer.Ordinal);
+        var missing = arguments.Positional.FirstOrDefault(name => !present.Contains(name));
+        if (missing is not null)
+        {
+            // A mark for a letter that is not there yet would hide it from status and watch when it comes.
+            throw InterComException.WrongCall($"No letter {missing} in {session.Mailbox.Path}.");
+        }
+
         using (var held = await session.Mailbox.LockAsync(cancellationToken).ConfigureAwait(false))
         {
             await session.Mailbox.MarkReadAsync(held, session.Me.Id, arguments.Positional, cancellationToken)

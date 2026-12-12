@@ -226,6 +226,49 @@ public sealed class MailboxLocatorTests : IDisposable
     }
 
     [Fact]
+    public void TheMailboxVariable_ShouldHaveItsEnvironmentVariablesExpanded()
+    {
+        var (main, _) = Repository();
+        var variable = "FORGE_INTERCOM_TEST_BOX_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(variable, _temp.Path);
+        try
+        {
+            Resolve(main, new() { ["FORGE_INTERCOM_MAILBOX"] = $"%{variable}%/box" }).Path
+                .ShouldBe(_temp.Combine("box"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("Repo.")]
+    [InlineData("Repo ")]
+    [InlineData(" Repo")]
+    [InlineData("Re/po")]
+    public void AMailboxNameThatWindowsWouldChange_ShouldBeAWrongCall(string name)
+    {
+        // Windows drops a trailing dot or space: "Repo." and "Repo" would be one folder.
+        var (main, _) = Repository();
+
+        Should.Throw<InterComException>(() => Resolve(main, new() { ["FORGE_INTERCOM_MAILBOX_NAME"] = name }))
+            .Message.ShouldContain("cannot be a mailbox folder name");
+    }
+
+    [Fact]
+    public void AnEmptyCommondir_ShouldNameNoMainCheckout()
+    {
+        var (_, worktree) = Repository(worktreeHasSolution: false);
+        File.WriteAllText(_temp.Combine("Repo", ".git", "worktrees", "Repo-branch", "commondir"), string.Empty);
+
+        Should.Throw<InterComException>(() => Resolve(worktree)).Message.ShouldContain("do not name the main checkout");
+        _temp.WriteFile("Repo-branch/Product.slnx", "<Solution />");
+        Resolve(worktree).Path.ShouldBe(Expected("Product"));
+    }
+
+    [Fact]
     public void ARelativeMailboxRoot_ShouldBeAWrongCall()
     {
         // Each worktree's settings file would resolve it against its own folder: two sides, two mailboxes.

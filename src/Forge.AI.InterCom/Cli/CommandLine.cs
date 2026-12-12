@@ -29,10 +29,15 @@ internal static class CommandLine
         try
         {
             var arguments = Arguments.Parse(args, Valued);
-            if (arguments.Command is null or "help" || arguments.Flag("help"))
+            if (arguments.Command is "help" || arguments.Flag("help"))
             {
                 Output.Line(context.Out, Usage);
-                return arguments.Command is null && !arguments.Flag("help") ? ExitCodes.WrongCall : ExitCodes.Done;
+                return ExitCodes.Done;
+            }
+
+            if (arguments.Command is null)
+            {
+                throw InterComException.WrongCall("No command. 'forge-intercom help' lists the commands.");
             }
 
             var root = arguments.Value("root");

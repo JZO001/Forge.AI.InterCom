@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Forge.AI.InterCom.Protocol;
 
 namespace Forge.AI.InterCom.Hosting;
@@ -145,7 +146,8 @@ internal sealed record Settings
         }
         catch (JsonException exception)
         {
-            throw InterComException.WrongCall($"{file} is not valid JSON: {exception.Message}");
+            throw InterComException.WrongCall(
+                $"{file} is not valid JSON, or names a key the tool does not know: {exception.Message}");
         }
 
         var defaults = new Settings();
@@ -200,6 +202,8 @@ internal sealed record Settings
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
+        // A misspelt key would otherwise leave its setting at the default without a word.
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         PropertyNameCaseInsensitive = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,

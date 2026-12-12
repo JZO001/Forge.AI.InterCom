@@ -22,7 +22,7 @@ A .NET tool for letters between two AI agents in a shared mailbox: a requester (
 
 ## The mailbox
 
-`Documents\Forge.AI.InterCom\<name>`, where the name comes from the solution file at the main checkout's root (so the main checkout, every worktree and every subfolder share one mailbox, even a worktree of a branch without the solution file or with a renamed one), else from the solution file at the worktree's root, else from the main checkout's folder name, or from `mailboxName` in `forge-intercom.json`. `FORGE_INTERCOM_MAILBOX` sets a full path instead. A worktree of a bare repository or of a separate git folder has no main checkout that its files name: without a solution file at its root it needs `mailboxName`. Nothing is guessed: two sides must never look at two mailboxes, so a relative path in `mailboxRoot` or in the environment is an error, and so is an account without a Documents folder that sets no root.
+`Documents\Forge.AI.InterCom\<name>`, where the name comes from the solution file at the main checkout's root (so the main checkout, every worktree and every subfolder share one mailbox, even a worktree of a branch without the solution file or with a renamed one), else from the solution file at the worktree's root, else from the main checkout's folder name, or from `mailboxName` in `forge-intercom.json`. `FORGE_INTERCOM_MAILBOX` sets a full path instead (environment variables in it, `%NAME%`, are expanded). A mailbox name has no invalid characters, no leading or trailing space and no trailing dot: Windows drops those, so two spellings would name one folder. A worktree of a bare repository or of a separate git folder has no main checkout that its files name: without a solution file at its root it needs `mailboxName`. Nothing is guessed: two sides must never look at two mailboxes, so a relative path in `mailboxRoot` or in the environment is an error, and so is an account without a Documents folder that sets no root.
 
 ## The requester's commands
 
@@ -53,7 +53,9 @@ A later letter of the reviewer that cannot be read this moment may be a request'
 
 A letter published at a deadline itself is in time: `wait` decides `NO-RECEIPT` or `NO-REPLY`, and `status` says `expired`, only once the deadline has passed.
 
-The exit code is 0 for every regular outcome, a negative protocol outcome and `RUNNING` included, 1 for a wrong call (`ERROR`), and 2 when the tool cannot do its job (`MAILBOX-ERROR`, `BUSY`, an unexpected fault). The line tells the outcome, not the code. `help` prints the usage.
+`read` marks only letters that are in the mailbox: a mark for one not there yet would hide it from `status` and `watch` when it comes. A relative draft path for `send` is read from the folder the command is called from; `--root` only says where to look for the settings and the mailbox.
+
+The exit code is 0 for every regular outcome, a negative protocol outcome and `RUNNING` included, 1 for a wrong call (`ERROR`, a missing command too), and 2 when the tool cannot do its job (`MAILBOX-ERROR`, `BUSY`, an unexpected fault). The line tells the outcome, not the code. `help` prints the usage.
 
 ## Settings
 
@@ -73,7 +75,7 @@ The exit code is 0 for every regular outcome, a negative protocol outcome and `R
 | `replaceSeconds` | 10 | `FORGE_INTERCOM_REPLACE_SECONDS` |
 | `stuckSeconds` | 30 | `FORGE_INTERCOM_STUCK_SECONDS` |
 
-Numbers use a dot for decimals, whatever the machine's culture. Every time is a finite number of at most 7 days; `pollMilliseconds` is a whole number, and `replaceSeconds` is at least two polls long. A value out of range is a wrong call. `mailboxRoot` is an absolute path; environment variables in it (`%NAME%`) are expanded.
+Numbers use a dot for decimals, whatever the machine's culture. Every time is a finite number of at most 7 days; `pollMilliseconds` is a whole number, and `replaceSeconds` is at least two polls long. A value out of range is a wrong call, and so is a key the tool does not know (a misspelt key would otherwise leave its setting at the default without a word). `mailboxRoot` is an absolute path; environment variables in it (`%NAME%`) are expanded.
 
 ## Licence
 

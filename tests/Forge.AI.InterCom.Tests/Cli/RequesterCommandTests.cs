@@ -79,6 +79,7 @@ public sealed class RequesterCommandTests : IDisposable
     [InlineData("watch --minutes 1e300")]
     [InlineData("watch --minutes 10081")]
     [InlineData("frobnicate")]
+    [InlineData("")]
     public async Task AWrongCall_ShouldExitOneWithOneErrorLine(string arguments)
     {
         var (code, lines) = await _tool.RunAsync(arguments);
@@ -542,9 +543,45 @@ public sealed class RequesterCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Read_ALetterThatIsNotThere_ShouldBeAWrongCallAndMarkNothing()
+    {
+        // A mistyped number would otherwise hide the answer from status and watch when it comes.
+        await SendAsync();
+
+        var (code, lines) = await _tool.RunAsync("read 02_reviewer_to_requester.md");
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.Single().ShouldStartWith("ERROR No letter 02_reviewer_to_requester.md");
+        FromReviewer(2, LetterHeader.ForReply(Request(1), At(1)), "Answer");
+        (await _tool.RunAsync("status")).Lines.ShouldContain("UNREAD 02_reviewer_to_requester.md: Answer");
+    }
+
+    [Fact]
+    public async Task Send_ARelativeDraftWithRoot_ShouldBeReadFromTheCallersFolder()
+    {
+        _temp.WriteFile("work/draft.md", "# A plan\n");
+        var elsewhere = _temp.CreateFolder("elsewhere");
+
+        var (code, lines) = await _tool.RunAsync($"send draft.md --root {elsewhere}");
+
+        code.ShouldBe(ExitCodes.Done);
+        lines.Single().ShouldStartWith("SENT 01_requester_to_reviewer.md");
+    }
+
+    [Fact]
+    public async Task Help_ShouldPrintTheUsageAndExitZero()
+    {
+        var (code, lines) = await _tool.RunAsync("help");
+
+        code.ShouldBe(ExitCodes.Done);
+        lines[0].ShouldStartWith("forge-intercom <command>");
+    }
+
+    [Fact]
     public async Task Read_ShouldWriteItsMarksUnderThePublishLock()
     {
         await SendAsync();
+        FromReviewer(2, LetterHeader.ForReply(Request(1), At(1)));
         var lockPath = Path.Combine(_box, ".intercom", "publish.lock");
         Task<int> run;
 
