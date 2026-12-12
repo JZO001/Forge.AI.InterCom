@@ -113,11 +113,23 @@ internal sealed class WatcherSlot : IDisposable
                     cancellationToken).ConfigureAwait(false);
             }
 
-            held = await FileLock.AcquireAsync(lockPath, replaceWait, time, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                held = await FileLock.AcquireAsync(lockPath, replaceWait, time, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                // Taken back whatever happens, a cancellation too: a request left behind would stop the running
+                // watcher with nobody to take its place.
+                if (request is not null)
+                {
+                    RemoveStopRequest(folder, request);
+                }
+            }
+
             if (request is not null)
             {
-                RemoveStopRequest(folder, request);
-
                 // The running watcher may have read the request just before it was taken back: let it go first.
                 held ??= await FileLock.AcquireAsync(lockPath, Moment, time, cancellationToken).ConfigureAwait(false);
             }

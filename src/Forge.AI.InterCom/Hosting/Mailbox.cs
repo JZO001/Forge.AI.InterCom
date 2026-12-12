@@ -97,8 +97,8 @@ internal sealed class Mailbox
     /// published. The next number is chosen, the publish time stamped, the file written under a temporary name and
     /// renamed into place; a number taken meanwhile by a file outside the lock moves the letter to the next one.
     /// </summary>
-    public Letter Publish(FileLock heldLock, string from, string to, Func<DateTimeOffset, LetterHeader> header,
-        string body)
+    public async Task<Letter> PublishAsync(FileLock heldLock, string from, string to,
+        Func<DateTimeOffset, LetterHeader> header, string body, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(heldLock);
         RemoveLeftovers(holdingPublishLock: true);
@@ -120,54 +120,110 @@ internal sealed class Mailbox
             var stamped = header(_time.GetUtcNow());
             var temporary = System.IO.Path.Combine(StateFolder, $"publish-{Guid.NewGuid():N}.tmp");
             File.WriteAllText(temporary, stamped.Format() + "\n\n" + body.TrimStart('\uFEFF'), Utf8NoBom);
-            try
-            {
-                // A hand-written file may have taken the number meanwhile, in either direction: look again.
-                if (!NumberTaken(number))
-                {
-                    File.Move(temporary, target, overwrite: false);
-                    return new Letter(name, stamped, target);
-                }
-            }
-            catch (IOException) when (File.Exists(target))
-            {
-                // Taken by a file outside the lock between the look and the rename: the next number.
-            }
 
-            File.Delete(temporary);
+            // A hand-written file may have taken the number meanwhile, in either direction: look again.
+            if (await MoveIntoPlaceAsync(temporary, target, () => NumberTaken(number), _stuck, cancellationToken)
+                    .ConfigureAwait(false))
+            {
+                return new Letter(name, stamped, target);
+            }
         }
 
         throw InterComException.Unusable("MAILBOX-ERROR", $"{Path}: no free letter number to publish under.");
+    }
+
+    /// <summary>
+    /// Renames a written letter into place, never overwriting: true once it is there; false when its number turned
+    /// out to be taken, by a file outside the lock, before or during the rename. Another handle that holds the
+    /// temporary file for a moment (a scanner, a sync client) is waited for, at most <paramref name="stuck"/> by the
+    /// wall clock; then the mailbox counts as unusable. The temporary file is removed unless it was moved.
+    /// </summary>
+    internal static async Task<bool> MoveIntoPlaceAsync(string temporary, string target, Func<bool> taken,
+        TimeSpan stuck, CancellationToken cancellationToken)
+    {
+        var moved = false;
+        try
+        {
+            var until = TimeProvider.System.GetUtcNow() + stuck;
+            while (!taken())
+            {
+                try
+                {
+                    File.Move(temporary, target, overwrite: false);
+                    moved = true;
+                    return true;
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    // Taken meanwhile: the loop's look says so. Otherwise a handle holds the temporary file.
+                    if (!taken() && TimeProvider.System.GetUtcNow() >= until)
+                    {
+                        throw InterComException.Unusable("MAILBOX-ERROR",
+                            $"{target} could not be published for {Output.Seconds(stuck.TotalSeconds)} s: " +
+                            exception.Message, exception);
+                    }
+                }
+
+                await Task.Delay(TimeSpan.FromMilliseconds(15), cancellationToken).ConfigureAwait(false);
+            }
+
+            return false;
+        }
+        finally
+        {
+            if (!moved)
+            {
+                TryDelete(temporary);
+            }
+        }
     }
 
     /// <summary>Whether a letter with this number is in the folder, in either direction.</summary>
     private bool NumberTaken(int number) => Directory.EnumerateFiles(Path, "*.md")
         .Any(file => LetterName.Parse(System.IO.Path.GetFileName(file))?.Number == number);
 
-    /// <summary>The letters a participant has marked read, read without blocking a writer of the marks.</summary>
-    public HashSet<string> ReadMarks(string participant)
+    /// <summary>
+    /// The letters a participant has marked read, read without blocking a writer of the marks. A foreign handle that
+    /// holds the file for a moment is waited for, at most <c>stuckSeconds</c>.
+    /// </summary>
+    public async Task<HashSet<string>> ReadMarksAsync(string participant, CancellationToken cancellationToken)
     {
         var marks = new HashSet<string>(StringComparer.Ordinal);
         var file = System.IO.Path.Combine(ParticipantFolder(participant), "read");
-        try
+        await FileRetry.RunAsync(() =>
         {
-            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream, Utf8NoBom, detectEncodingFromByteOrderMarks: true);
-            while (reader.ReadLine() is { } line)
+            marks.Clear();
+            try
             {
-                if (line.Trim() is { Length: > 0 } name)
+                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream, Utf8NoBom, detectEncodingFromByteOrderMarks: true);
+                while (reader.ReadLine() is { } line)
                 {
-                    marks.Add(name);
+                    if (line.Trim() is { Length: > 0 } name)
+                    {
+                        marks.Add(name);
+                    }
                 }
             }
-        }
-        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
-        {
-            // Nothing marked yet.
-        }
-
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // Nothing marked yet.
+            }
+        }, _stuck, $"{file} could not be read", cancellationToken).ConfigureAwait(false);
         return marks;
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Held this moment: a leftover, which the next publish removes under the lock.
+        }
     }
 
     /// <summary>
@@ -180,7 +236,7 @@ internal sealed class Mailbox
         ArgumentNullException.ThrowIfNull(heldLock);
         var folder = ParticipantFolder(participant);
         Directory.CreateDirectory(folder);
-        var known = ReadMarks(participant);
+        var known = await ReadMarksAsync(participant, cancellationToken).ConfigureAwait(false);
         var added = fileNames.Where(known.Add).ToList();
         if (added.Count == 0)
         {

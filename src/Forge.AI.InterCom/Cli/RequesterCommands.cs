@@ -13,7 +13,7 @@ internal static class RequesterCommands
             "send" => SendAsync(arguments, session, cancellationToken),
             "wait" => WaitCommandAsync(arguments, session, cancellationToken),
             "watch" => WatchAsync(arguments, session, cancellationToken),
-            "status" => Task.FromResult(Status(arguments, session)),
+            "status" => StatusAsync(arguments, session, cancellationToken),
             "read" => ReadAsync(arguments, session, cancellationToken),
             "next" => Task.FromResult(Next(arguments, session)),
             _ => throw InterComException.WrongCall($"Unknown command '{arguments.Command}'."),
@@ -46,7 +46,8 @@ internal static class RequesterCommands
         Letter letter;
         using (var held = await session.Mailbox.LockAsync(cancellationToken).ConfigureAwait(false))
         {
-            letter = session.Mailbox.Publish(held, session.Me.Id, session.Other.Id, LetterHeader.ForRequest, body);
+            letter = await session.Mailbox.PublishAsync(held, session.Me.Id, session.Other.Id,
+                LetterHeader.ForRequest, body, cancellationToken).ConfigureAwait(false);
         }
 
         session.Line($"SENT {letter.FileName} sent={Output.Time(letter.Header!.Sent)}");
@@ -257,7 +258,7 @@ internal static class RequesterCommands
             var until = time.GetUtcNow() + TimeSpan.FromMinutes(minutes);
             session.Line($"WATCHING {session.Mailbox.Path} until {Output.Time(until)} as {session.Me.Id}, " +
                 $"instance {slot!.Instance.Id}");
-            var read = session.Mailbox.ReadMarks(session.Me.Id);
+            var read = await session.Mailbox.ReadMarksAsync(session.Me.Id, cancellationToken).ConfigureAwait(false);
             var reported = new HashSet<string>(StringComparer.Ordinal);
             var settling = new Dictionary<string, (long Size, DateTime Written, DateTimeOffset Since)>(
                 StringComparer.Ordinal);
@@ -314,7 +315,8 @@ internal static class RequesterCommands
         }
     }
 
-    private static int Status(Arguments arguments, Session session)
+    private static async Task<int> StatusAsync(Arguments arguments, Session session,
+        CancellationToken cancellationToken)
     {
         arguments.Done(0, 0, "status");
         session.CheckMailbox();
@@ -322,7 +324,7 @@ internal static class RequesterCommands
         session.Line(running is null ? "WATCH none" : $"WATCH running {running.Describe()}");
 
         var letters = session.Mailbox.ReadLetters();
-        var read = session.Mailbox.ReadMarks(session.Me.Id);
+        var read = await session.Mailbox.ReadMarksAsync(session.Me.Id, cancellationToken).ConfigureAwait(false);
         foreach (var letter in letters.Where(letter => session.IsReadable(letter) && !read.Contains(letter.FileName)))
         {
             var note = letter.IsUnmarked ? " (unmarked: it closes no request)" : string.Empty;
@@ -430,11 +432,19 @@ internal static class RequesterCommands
 
     /// <summary>
     /// A letter from the other side that cannot be read is reported once, as UNREADABLE, after <c>stuckSeconds</c>; it
-    /// comes as NEW once it can be read.
+    /// comes as NEW once it can be read. A letter that can be read again is forgotten here, so the watch keeps nothing
+    /// for it; should it become unreadable again, its clock starts anew.
     /// </summary>
     private static void ReportUnreadable(Session session, IReadOnlyList<Letter> letters, DateTimeOffset now, int after,
         Dictionary<string, DateTimeOffset> unreadable)
     {
+        var stillUnreadable = letters.Where(letter => letter.Unreadable).Select(letter => letter.FileName)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var name in unreadable.Keys.Where(name => !stillUnreadable.Contains(name)).ToList())
+        {
+            unreadable.Remove(name);
+        }
+
         foreach (var letter in letters.Where(letter => letter.Unreadable && letter.Name.Number > after &&
                      letter.Name.From == session.Other.Id && letter.Name.To == session.Me.Id))
         {

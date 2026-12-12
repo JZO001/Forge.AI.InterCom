@@ -17,8 +17,9 @@ internal sealed class FileLock : IDisposable
     public string Path { get; }
 
     /// <summary>
-    /// Takes the lock if it is free; null when another handle holds it. A denied access is not a held lock (a
-    /// read-only file, a missing permission): it is thrown, so the mailbox shows as unusable, not as taken.
+    /// Takes the lock if it is free; null when another handle holds it. A denied access (a read-only file, a missing
+    /// permission) and a missing folder are not a held lock: they are thrown, so the mailbox shows as unusable, not
+    /// as taken.
     /// </summary>
     public static FileLock? TryAcquire(string path)
     {
@@ -27,7 +28,8 @@ internal sealed class FileLock : IDisposable
             var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             return new FileLock(stream, path);
         }
-        catch (IOException)
+        catch (IOException exception) when (exception is not (DirectoryNotFoundException or DriveNotFoundException
+                                                or FileNotFoundException or PathTooLongException))
         {
             return null;
         }

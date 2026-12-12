@@ -94,6 +94,32 @@ public sealed class WatcherSlotTests : IDisposable
     }
 
     [Fact]
+    public async Task AReplaceCancelledWhileWaiting_ShouldTakeItsStopRequestBack()
+    {
+        var (_, running, _) = await Claim(replace: false);
+        using (running)
+        {
+            using var cancel = new CancellationTokenSource();
+            var replacing = WatcherSlot.ClaimAsync(_folder, replace: true, TimeSpan.FromSeconds(30),
+                TimeSpan.FromSeconds(10), TimeProvider.System, cancel.Token);
+            await Until(running!.StopRequested);
+
+            await cancel.CancelAsync();
+            await Should.ThrowAsync<OperationCanceledException>(() => replacing);
+
+            File.Exists(StopFile).ShouldBeFalse();
+            running.StopRequested().ShouldBeFalse();
+        }
+    }
+
+    [Fact]
+    public void ALockInAFolderThatIsGone_ShouldBeAnError_NotATakenLock()
+    {
+        Should.Throw<DirectoryNotFoundException>(() =>
+            FileLock.TryAcquire(Path.Combine(_temp.Path, "gone", "watch.lock")));
+    }
+
+    [Fact]
     public async Task ALockFileThatCannotBeWritten_ShouldBeAnError_NotATakenLock()
     {
         Directory.CreateDirectory(_folder);

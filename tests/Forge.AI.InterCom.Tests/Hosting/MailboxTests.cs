@@ -21,7 +21,8 @@ public sealed class MailboxTests : IDisposable
         Letter letter;
         using (var held = await mailbox.LockAsync(CancellationToken.None))
         {
-            letter = mailbox.Publish(held, "requester", "reviewer", LetterHeader.ForRequest, "# Plan\n");
+            letter = await mailbox.PublishAsync(held, "requester", "reviewer", LetterHeader.ForRequest, "# Plan\n",
+                CancellationToken.None);
         }
 
         letter.FileName.ShouldBe("08_requester_to_reviewer.md");
@@ -47,7 +48,8 @@ public sealed class MailboxTests : IDisposable
             for (var index = 0; index < 25; index++)
             {
                 using var held = await mailbox.LockAsync(CancellationToken.None);
-                mailbox.Publish(held, from, to, LetterHeader.ForRequest, $"# {from} {index}\n");
+                await mailbox.PublishAsync(held, from, to, LetterHeader.ForRequest, $"# {from} {index}\n",
+                    CancellationToken.None);
             }
         }
 
@@ -67,12 +69,12 @@ public sealed class MailboxTests : IDisposable
         mailbox.EnsureUsable();
 
         using var held = await mailbox.LockAsync(CancellationToken.None);
-        var letter = mailbox.Publish(held, "requester", "reviewer", sent =>
+        var letter = await mailbox.PublishAsync(held, "requester", "reviewer", sent =>
         {
             // A hand-written file appears between the choice of the number and the rename.
             File.WriteAllText(Path.Combine(mailbox.Path, "01_reviewer_to_requester.md"), "# by hand");
             return LetterHeader.ForRequest(sent);
-        }, "# Plan\n");
+        }, "# Plan\n", CancellationToken.None);
 
         letter.FileName.ShouldBe("02_requester_to_reviewer.md");
         File.ReadAllText(Path.Combine(mailbox.Path, "01_reviewer_to_requester.md")).ShouldBe("# by hand");
@@ -117,9 +119,10 @@ public sealed class MailboxTests : IDisposable
         await MarkRead(mailbox, "requester", "02_reviewer_to_requester.md", "02_reviewer_to_requester.md");
         await MarkRead(mailbox, "requester", "04_reviewer_to_requester.md");
 
-        mailbox.ReadMarks("requester").ShouldBe(["02_reviewer_to_requester.md", "04_reviewer_to_requester.md"],
+        (await mailbox.ReadMarksAsync("requester", CancellationToken.None)).ShouldBe(
+            ["02_reviewer_to_requester.md", "04_reviewer_to_requester.md"],
             ignoreOrder: true);
-        mailbox.ReadMarks("reviewer").ShouldBeEmpty();
+        (await mailbox.ReadMarksAsync("reviewer", CancellationToken.None)).ShouldBeEmpty();
         File.ReadAllLines(Path.Combine(mailbox.ParticipantFolder("requester"), "read")).Length.ShouldBe(2);
     }
 
@@ -133,7 +136,8 @@ public sealed class MailboxTests : IDisposable
         // An appender as File.AppendAllLines opens the file: writing, sharing reading only.
         using (new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.Read))
         {
-            mailbox.ReadMarks("requester").ShouldBe(["02_reviewer_to_requester.md"]);
+            (await mailbox.ReadMarksAsync("requester", CancellationToken.None))
+                .ShouldBe(["02_reviewer_to_requester.md"]);
         }
     }
 
@@ -151,7 +155,7 @@ public sealed class MailboxTests : IDisposable
         await blocker.DisposeAsync();
         await marking.WaitAsync(TimeSpan.FromSeconds(10));
 
-        mailbox.ReadMarks("requester").Count.ShouldBe(2);
+        (await mailbox.ReadMarksAsync("requester", CancellationToken.None)).Count.ShouldBe(2);
     }
 
     [Fact]
@@ -185,10 +189,82 @@ public sealed class MailboxTests : IDisposable
 
         using (var held = await mailbox.LockAsync(CancellationToken.None))
         {
-            mailbox.Publish(held, "requester", "reviewer", LetterHeader.ForRequest, "# Plan\n");
+            await mailbox.PublishAsync(held, "requester", "reviewer", LetterHeader.ForRequest, "# Plan\n",
+                CancellationToken.None);
         }
 
         File.Exists(freshPublish).ShouldBeFalse();
         File.Exists(freshProbe).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ReadMarks_WhileAForeignHandleHoldsTheFileForAMoment_ShouldWaitForIt()
+    {
+        var mailbox = new Mailbox(_temp.CreateFolder("box"), TimeProvider.System);
+        await MarkRead(mailbox, "requester", "02_reviewer_to_requester.md");
+        var file = Path.Combine(mailbox.ParticipantFolder("requester"), "read");
+
+        var blocker = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None);
+        var reading = mailbox.ReadMarksAsync("requester", CancellationToken.None);
+        await Task.Delay(200);
+        reading.IsCompleted.ShouldBeFalse();
+        await blocker.DisposeAsync();
+
+        (await reading.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBe(["02_reviewer_to_requester.md"]);
+    }
+
+    /// <summary>A written letter under its temporary name, and where it goes.</summary>
+    private (string Temporary, string Target) Written()
+    {
+        var box = _temp.CreateFolder("box", ".intercom");
+        var temporary = Path.Combine(box, "publish-test.tmp");
+        File.WriteAllText(temporary, "# Plan\n");
+        return (temporary, _temp.Combine("box", "01_requester_to_reviewer.md"));
+    }
+
+    [Fact]
+    public async Task MoveIntoPlace_WhileAForeignHandleHoldsTheTemporaryForAMoment_ShouldWaitForIt()
+    {
+        var (temporary, target) = Written();
+
+        var scanner = new FileStream(temporary, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var moving = Mailbox.MoveIntoPlaceAsync(temporary, target, () => File.Exists(target),
+            TimeSpan.FromSeconds(10), CancellationToken.None);
+        await Task.Delay(200);
+        moving.IsCompleted.ShouldBeFalse();
+        await scanner.DisposeAsync();
+
+        (await moving.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeTrue();
+        File.ReadAllText(target).ShouldBe("# Plan\n");
+        File.Exists(temporary).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task MoveIntoPlace_WhenTheNumberIsTaken_ShouldGiveUpAtOnceAndRemoveTheTemporary()
+    {
+        var (temporary, target) = Written();
+        File.WriteAllText(target, "# by hand");
+
+        (await Mailbox.MoveIntoPlaceAsync(temporary, target, () => File.Exists(target), TimeSpan.FromSeconds(10),
+            CancellationToken.None)).ShouldBeFalse();
+
+        File.ReadAllText(target).ShouldBe("# by hand");
+        File.Exists(temporary).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task MoveIntoPlace_WhenTheTemporaryStaysHeld_ShouldSayTheMailboxIsUnusable()
+    {
+        var (temporary, target) = Written();
+
+        using (new FileStream(temporary, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var exception = await Should.ThrowAsync<InterComException>(() => Mailbox.MoveIntoPlaceAsync(temporary,
+                target, () => File.Exists(target), TimeSpan.FromMilliseconds(200), CancellationToken.None));
+
+            exception.Prefix.ShouldBe("MAILBOX-ERROR");
+        }
+
+        File.Exists(target).ShouldBeFalse();
     }
 }

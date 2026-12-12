@@ -638,6 +638,63 @@ public sealed class RequesterCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Watch_ALetterUnreadableAgainAfterItWasRead_ShouldStartItsClockAnew()
+    {
+        using var stop = new CancellationTokenSource();
+        var (run, output) = _tool.Start("watch --minutes 30", stop.Token);
+        await output.WaitForAsync("WATCHING", Patience);
+        var path = Path.Combine(_box, "01_reviewer_to_requester.md");
+        using (var held = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+        {
+            held.Write("# Held\n"u8);
+            await StillRunning(run);
+            _clock.Now = T0.AddSeconds(30);
+            await output.WaitForAsync("UNREADABLE 01_reviewer_to_requester.md", Patience);
+        }
+
+        await output.WaitForAsync("NEW 01_reviewer_to_requester.md", Patience);
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await StillRunning(run);
+            _clock.Now = T0.AddSeconds(59);
+            await StillRunning(run);
+            output.Lines.Count(line => line.StartsWith("UNREADABLE", StringComparison.Ordinal)).ShouldBe(1);
+            _clock.Now = T0.AddSeconds(60);
+            await Until(() => output.Lines.Count(line => line.StartsWith("UNREADABLE", StringComparison.Ordinal)) == 2);
+        }
+
+        await stop.CancelAsync();
+        await Finish(run);
+    }
+
+    private static async Task Until(Func<bool> condition)
+    {
+        for (var attempt = 0; attempt < 500 && !condition(); attempt++)
+        {
+            await Task.Delay(20);
+        }
+
+        condition().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Status_WhileAForeignHandleHoldsTheReadMarksForAMoment_ShouldWaitForIt()
+    {
+        await SendAsync();
+        FromReviewer(2, LetterHeader.ForReply(Request(1), At(1)));
+        await _tool.RunAsync("read 02_reviewer_to_requester.md");
+        var marks = Path.Combine(_box, ".intercom", "requester", "read");
+
+        var blocker = new FileStream(marks, FileMode.Open, FileAccess.Read, FileShare.None);
+        var (run, output) = _tool.Start("status", CancellationToken.None);
+        await StillRunning(run);
+        await blocker.DisposeAsync();
+
+        (await Finish(run)).ShouldBe(ExitCodes.Done);
+        output.Lines.ShouldNotContain(line => line.StartsWith("UNREAD", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Watch_WithAfterAndOnce_ShouldSkipOldLettersAndStopAtTheFirst()
     {
         FromReviewer(1, header: null, "Old");
