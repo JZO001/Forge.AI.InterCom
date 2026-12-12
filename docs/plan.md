@@ -522,6 +522,8 @@ Her suggestion, taken: **every measured wait is on the monotonic clock** (`TimeP
 - **A stop request's temporary file by its whole name,** `watch.stop.<id>.<id>.`, both ids of the tool's shape, not by its prefix.
 - **The inbox's bound under the lock is a scheduling frame,** not a hard cap: said in the code and here.
 
+**Her check of these** (letters 92–94): the direction is right; one more point, made: `status` read the time for `QUIET` after letting go of the lock, so a deadline passing in that gap could count a request whose letter was published in time meanwhile. Now the look and its time are taken together under the lock, as `respond` and the inbox already did (`d3d271f`). The gap lies between two statements, so no test reaches it without a seam in the code; it is checked by reading. The requester's `wait` reads its time after the lock too, but it goes there only for a deadline that had already passed before the lock, so a later time changes nothing. The deferred diagnostic line below she accepts.
+
 Left for later (her idea, not asked for now): a one-time diagnostic line when only `OVERDUE` candidates wait on a lock taken for `stuckSeconds`, with a prefix of its own, and still no decision until the lock is free.
 
 Her answers to the three questions: the round's order and the one look at the note are right; the guard's null for a refused attempt and the reuse of the "taken" exit are readable, a `Placed / NumberTaken / Refused` enum only if a new outcome comes; the read marks as `watch` reads them are the accepted contract.

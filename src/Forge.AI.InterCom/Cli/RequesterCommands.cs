@@ -388,10 +388,13 @@ internal static class RequesterCommands
     }
 
     /// <summary>The requester's open requests past their deadlines, counted from a look under the publish lock,
-    /// leaving out one whose answer may be a letter that cannot be read now; 0 when the lock stays taken.</summary>
+    /// leaving out one whose answer may be a letter that cannot be read now; 0 when the lock stays taken. The look and
+    /// the time it is judged at are taken together, under the lock (the reviewer, letter 94): a time read after the
+    /// lock is let go could find a deadline passed that a letter published meanwhile, in time, has met.</summary>
     private static async Task<int> ConfirmedExpiredAsync(Session session, CancellationToken cancellationToken)
     {
         IReadOnlyList<Letter> letters;
+        DateTimeOffset now;
         using (var held = await session.Mailbox.TryLockAsync(QuietMoment, cancellationToken).ConfigureAwait(false))
         {
             if (held is null)
@@ -400,9 +403,9 @@ internal static class RequesterCommands
             }
 
             letters = session.Mailbox.ReadLetters();
+            now = session.Context.Time.GetUtcNow();
         }
 
-        var now = session.Context.Time.GetUtcNow();
         return letters.Where(session.IsMyRequest).Count(request =>
             RequestState.Evaluate(request, letters, session.Times).IsExpired(now) &&
             UnreadableAfter(session, letters, request) is null);
