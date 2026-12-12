@@ -253,3 +253,24 @@ Két további változás az átnézés nyomán, Zoltán figyelmébe:
 
 - **A postaláda keresése** (5. fejezet): a legközelebbi solution fájl helyett a munkafa gyökeréé, és az `init` a nevet a beállítófájlba írja. Ok: a SemanticUI `POC/OrderDesk.slnx`-e a `POC/`-ból indítva más postaládát adna. Az 5. döntés (a név a solution fájlból) változatlan.
 - **Egy figyelő szerepenként** (6. fejezet): az előző változatban az új figyelő leállította a régit; most fájlzár, a csere kifejezett `--replace`, és folyamatot azonosító alapján nem állítunk le. A kérő 30 percenkénti újraindítása mindig `--replace`-szel megy, hogy egy megmaradt régi figyelő ne kapcsolja ki csendben a figyelést.
+
+## 16. A független átnézés (Fable, 2026-12-12)
+
+Zoltán kérésére egy másik modell (Fable) is átnézte az 1. szeletet. Az ítélete: blokkoló hiba nincs; a protokoll magja (`RequestState`) és a `wait` zár alatti újraolvasása a 4. fejezet szerint helyes. Amit talált, és Zoltán szavára („kezd meg a javításokat”) javítva lett: a határidő-határ (4. fejezet, `d84a330`); a pillanatnyi idegen fájlkezelők a figyelő fájljain és az olvasottsági jelölésen, a megtagadott hozzáférés, az ottmaradt ideiglenes fájlok (5–6. fejezet, `1673241`); a kiszökő kivételek (`NaN`, túl nagy szám) és a végső elkapó ág (7. fejezet, `ce0b3fa`); a postaláda-feloldás tippjei, a `LATE-RECEIPT`, a `NEXT` és a README előtaglistája (4–6. fejezet, `2da51eb`).
+
+**Választások, amelyek nem kaptak külön jóváhagyást** (Zoltán döntheti el másképp):
+
+- A zár „pillanata” (1 másodperc, 6. fejezet) és az időbeállítások felső határa (7 nap, 7. fejezet) kódbeli állandó, nem beállítás: a pillanat a fájlzár vizsgálatának belső része, mint a vizsgálatok 15 ms-os köze; a 7 nap a túlcsordulás elleni korlát.
+- A `read` a közzétételi zár alatt ír (5. fejezet): ha a zár beragad, a `read` is `MAILBOX-ERROR`-ral áll meg, mint a `send`.
+
+**Nyitva maradt** (egyik sem sérti a protokollt; a 2. szelet előtt vagy közben dönthető el):
+
+- **A tartósan foglalt zár:** egy idegen kezelő, amely 1 másodpercnél tovább tartja a `watch.lock`-ot, egy megölt figyelő ottmaradt `watch.instance`-a mellett továbbra is hamis `RUNNING`-ot ad. A futó figyelőtől a fájlokból nem különböztethető meg; a folyamatazonosító csak diagnosztika (6. fejezet).
+- **Az árván maradt leállítási kérés:** ha a `--replace`-t futtató folyamatot megölik, miután a `watch.stop`-ot kiírta, a régi figyelő `REPLACED`-del kilép, és nem marad figyelő. A következő 30 perces újraindítás helyreállítja.
+- **A `RemoveStopRequest` versenye:** két egyidejű csere esetén az egyik olvasás és törlés között a másik kérését törölheti; a másik ekkor `BUSY` vagy `RUNNING`. A terv szerint szerepenként egyszerre egy csere van folyamatban.
+- **A villogó olvashatatlan levél:** ha egy levél felváltva olvasható és olvashatatlan, a `stuckSeconds` órája minden olvasható pillanatnál újraindul, így a `wait` korlátja kitolódhat.
+- **`--once` a `--after`-rel:** a `--after` alatti olvasatlan levelek kimaradnak; a `--once` az első fölötte lévőnél lép ki. Szándékos, de a README nem mondja ki külön.
+- **Linux:** a `FileShare.None` ott tanácsadó zár (`flock`), és az átnevezés viselkedése más; az eszköz Windowson van mérve.
+- **A `QUIET` állandó:** amíg két lejárt kérés válasz nélkül áll, a `status` minden futásnál `QUIET`-et mond; az ember „visszajött” jelzését nem rögzíti semmi.
+- **Hiányzó tesztek:** a `Publish` azonos nevű fájl miatti ágának (a `File.Move` ütközése) és a README előtaglistájának összevetése a kiírt sorokkal.
+- **A postaláda két neve egy repóban** (5. fejezet, 4. és 5. szabály): ha a solution neve eltér a fő checkout mappanevétől, egy solution fájl nélküli munkafa (a solution fájl előtt elvált ág) a mappanevet kapja, a fő checkout a solution nevét: két postaláda. A SemanticUI-ban a kettő azonos, ezért ott nem jön elő; a régi tesztkészlet is azonos nevekkel épült, és elrejtette. Zoltán döntésére vár.

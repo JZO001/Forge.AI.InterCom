@@ -42,10 +42,12 @@ Every command writes one event per line, at once, with a fixed upper-case prefix
 | `send` | `SENT <letter> sent=<time>`; with `--wait`, then the lines of `wait` |
 | `wait` | `WAITING <request>`, then `RECEIPT <letter> sent=<time>` (with `(late)` after the window), `PROGRESS <letter> until <time>`, `ALSO <letter>` for another letter of the reviewer meanwhile, and one closing line: `REPLY <letter>`, `NO-RECEIPT …` or `NO-REPLY …` |
 | `watch` | `MAILBOX <path> (<rule>)`, `WATCHING <path> until <time> …`, then `NEW <letter>[: <title>]`, `LATE-RECEIPT <receipt> for <request> deadline=<time>` (the reviewer acknowledged after the window, when `wait` had already said `NO-RECEIPT`), `UNREADABLE <letter>: …`, and one closing line: `TIMEOUT …`, `REPLACED …`, or at the start `RUNNING pid=… instance=… since=…` or `BUSY …` |
-| `status` | `MAILBOX …`, `WATCH none` or `WATCH running pid=…`, `UNREAD <letter>…`, `OPEN <request> <stage> deadline=<time>[ expired]`, `QUIET …` |
+| `status` | `MAILBOX …`, `WATCH none` or `WATCH running pid=…`, `UNREAD <letter>…`, `OPEN <request> <stage>[ late-receipt] deadline=<time>[ expired]`, `QUIET …` |
 | `read` | `READ <letter>...` |
 | `next` | `NEXT <letter>` |
 | any | `ERROR …` (a wrong call, or an unexpected fault), `MAILBOX-ERROR …` (the mailbox cannot be used), `STOPPED` (cancelled) |
+
+`watch` reports an unread letter and a late receipt again in the first round of every run, until `read` marks it: `read <receipt>` quiets a `LATE-RECEIPT`, or `watch --once` returns the same line each time.
 
 A letter published at a deadline itself is in time: `wait` decides `NO-RECEIPT` or `NO-REPLY`, and `status` says `expired`, only once the deadline has passed.
 
