@@ -534,3 +534,144 @@ Her answers to the three questions: the round's order and the one look at the no
 - 248 tests on `net8.0` and `net10.0`, three runs in a row (187 before the slice).
 - Mutation checks, all caught: the guard (switched off, and strict at the boundary), the guard in the mailbox, the contiguous number, `ALREADY`, `CLOSED`, the text required with the receipt, the hold on an unreadable own letter, the stamp before the body, the budget's base, a renewal keeping the old base, a text change renewing, a renewal reopening a deadline, the progress lock not bounded, the progress due point after a reply, the note read waiting long, `OVERDUE` despite an unreadable own letter. Two single mutants are equivalent, because a second check covers the same rule: the inbox's own "answered" checks (the protocol state gives no due point after a reply; with all three checks removed the tests fail), and ~~the early `OVERDUE` check (the check under the lock writes it too)~~ (wrong: that check was the bug of the reviewer's letter 88, see above).
 - Real processes in a scratch mailbox, with short times: a whole round (`inbox`, `send --wait`, `respond --receipt`, a progress letter from the inbox, `respond --reply`; `wait` ends with `RECEIPT`, `PROGRESS`, `REPLY`); two `respond --receipt` at once (`SENT` and `ALREADY`); an inbox started again after a due point (it caught up at once, before the deadline); `inbox --replace` (`REPLACED`). The README's quick start is one such run with the default times and an inbox without an end. The Documents folder was not touched.
+
+## 18. Slice 3: `init`, the templates and the kits (plan, 2026-12-12)
+
+*Status: plan. Zoltán handed the slice's decisions to Claude, to be taken after consulting the reviewer (2026-12-12, late evening: "a döntéseket a harmadik szeletben hozd meg te, miután egyeztettél Aurorával" ("take the decisions in the third slice yourself, after consulting Aurora")). Every choice below is marked as decided by whom.*
+
+### 18.1 Scope
+
+- `init` and `init --update` (chapter 6): the settings file, the generated files, the record of what was generated, the mailbox's `README.md`, and the line for the repository's instruction file.
+- The templates: English, without names, embedded in the tool (chapter 8): `protocol.md`, `requester.md`, `reviewer.md`, and the two kits, `claude-code` (the requester's) and `codex` (the reviewer's, with the Codex turn's life cycle).
+- The README: `init`, its lines, the files it writes.
+- Not in it: the packaging (slice 4); running `init` in the code-review repository (slice 5, the switch-over, with its live trial at Zoltán's request).
+
+### 18.2 What the generated files replace
+
+The code-review repository runs the protocol today with two scripts, a Claude Code command and three documents. Each of their rules has a home in the tool, in a template, or stays in the repository; nothing is dropped silently. Slice 5 deletes the scripts and points the documents to the generated files.
+
+| Today | After the switch-over |
+| --- | --- |
+| The requester's watcher script: `--minutes` (the watch), `--next`, `--read`, `--status`, `--wait`; its `NEW`, `TIMEOUT`, `FAILED` lines; `REVIEW_DIR`, `REVIEW_STATE` | The tool: `watch --minutes 30 --replace`, `next` (rarely needed: `send` numbers the letter), `read`, `status`, `wait` and `send --wait`; its lines (chapter 6); `FORGE_INTERCOM_MAILBOX`; the state in the mailbox's `.intercom/` |
+| The reviewer's watcher script: `-ListPending`, `-SendProgress`, `-StartWork <request> -AcknowledgmentText -ProgressText`, `-ReplyTo -ReplyText`, `-TimeoutSeconds`, `-PollMilliseconds`, `-ReviewDirectory`; its working markers; its local mutex | The tool: `pending`, `inbox` (it sends the progress letters itself), `respond --receipt --progress`, `respond --reply`, `inbox --minutes`, `pollMilliseconds`, the mailbox rules; the progress notes; the publish lock |
+| The letter headers `Acknowledged-For`, `Progress-For` with `Wait-Until`, `In-Reply-To` | The tool's headers (chapter 4); the deadlines are the tool's (`wait`, `status`, `pending`) |
+| The requester's Claude Code command: before a letter `--status` and `QUIET`; start the Monitor for 30 minutes and start it again at every expiry; read a letter on `NEW` and mark it read; the waits of 2 and 20 minutes; the opinion's weight | The `claude-code` kit (the command) and `requester.md`; the waits are `wait`'s |
+| The protocol document: the folder and the file names; the requester's letter (kind, branch and worktree, what is asked, the answer requested); the reviewer's answer (verdict; required, suggested, nice to have; the answers); the receipt first, in the request's language; the 20-minute waits; when the reviewer does not answer; the opinion's weight | `protocol.md` (the folder, the names, the kinds, the times, the language rule), `requester.md` (the letter, the waits, `QUIET`, the weight), `reviewer.md` (the receipt first, the answer's shape, reviewing without writing the worktree) |
+| The reviewer's operating notes: the components; start-up, processing and recovery in the active Codex turn; reviewing without writing the worktree; the diagnostics; the past reviews' lessons | The `codex` kit (start-up, the turn's life cycle, recovery, diagnostics in the tool's terms); `reviewer.md` (reviewing without writing the worktree); the past reviews' lessons stay in the repository: they are its own |
+| The rules of the repository: when the plan and the code go to review; the watcher runs all the time; the absolute mailbox path in every letter | Stay in the repository as its thin layer (chapter 8); the mailbox path is the tool's (`MAILBOX`), so a letter names the worktree, not the mailbox |
+
+### 18.3 The files `init` writes
+
+All paths are relative to the root `init` works in: `--root`, or the root of the worktree it is started in.
+
+| File | Kit | What it holds |
+| --- | --- | --- |
+| `forge-intercom.json` | always | the settings (18.5); not a generated file |
+| `AI/Forge.AI.InterCom/protocol.md` | always | the protocol for both sides: the mailbox, the letters, the kinds and headers, the times, the language rule, `QUIET` |
+| `AI/Forge.AI.InterCom/requester.md` | always | the requester's work: when and how to write, `send --wait`, the lines of `wait` and `watch`, reading and marking, `QUIET`, the opinion's weight |
+| `AI/Forge.AI.InterCom/reviewer.md` | always | the reviewer's work: the receipt first, the progress text, the review without writing the worktree, the answer's shape, `respond --reply` |
+| `.claude/commands/forge-intercom.watch.md` | `claude-code` | the requester's watch under Claude Code's Monitor: 30 minutes, started again at every expiry with `--replace`; what to do on each line |
+| `AI/Forge.AI.InterCom/codex.md` | `codex` | the reviewer's turn in Codex CLI: start-up (`pending`, then `inbox --replace` kept running in the turn's command session), reading its output at most 5 seconds apart, the receipt as the next action once the language is known, the interim message after a review and the return to the output, `pending` at start, after a break and every minute while the output is quiet, recovery when the inbox exits, the sandbox's writable root (chapter 11, item 4) |
+| `AI/Forge.AI.InterCom/init.json` | always | the record of what `init` generated (18.6) |
+
+The two kits are options: `--requester-kit claude-code|none` and `--reviewer-kit codex|none`, by default `claude-code` and `codex`. The record keeps the choice, so `--update` needs no options.
+
+**The folder** `AI/Forge.AI.InterCom/` is fixed (chapter 8); a repository without an `AI/` folder gets one. **The record's name** is `init.json`, not "manifest": the word belongs to the `dotnet tool` manifest (chapter 9).
+
+### 18.4 The templates
+
+- **Embedded resources** in the tool, one per generated file, English, without any name (invariant 1). Every target (`net8.0`, `net10.0`) carries them.
+- **Placeholders** `{{requester.id}}`, `{{requester.name}}`, `{{reviewer.id}}`, `{{reviewer.name}}`, and the times from the settings, written for a reader: `{{receiptWindow}}` (from `receiptSeconds`, e.g. "2 minutes"), `{{replyTime}}` (`replyMinutes`), `{{progressLead}}` (`progressLeadSeconds`), `{{progressLimit}}`, `{{stuckTime}}` (`stuckSeconds`). The numbers are rendered, because a model acts better on "within 2 minutes" than on a key's name; each one also names its key, so a reader knows where it comes from. After a change of the settings, `init --update` renders them again (18.6); the header of every generated file says so.
+- **No machine path:** the files are committed and read on other machines, so no absolute path goes in. The mailbox is the one `status`, `pending` and every watcher name in their `MAILBOX` line.
+- **The header** of a generated file: one HTML comment, `<!-- Generated by forge-intercom init from forge-intercom.json. … -->`, after the front matter where the file needs one (a Claude Code command starts with its YAML front matter).
+- **Line endings:** `init` writes LF and UTF-8 without a BOM.
+- **The language:** the templates are English; the letters follow the person's language (chapter 2: the requester writes in the language the person addresses it in, the reviewer answers in the request's language). So the language is not a setting: chapter 2, decision 3 names "the language" among the settings, and this rule fulfils it without one.
+
+### 18.5 The settings file
+
+`forge-intercom.json` is the user's file, not a generated one: `init` never overwrites a value in it.
+
+- **Absent:** `init` writes it with `requester.id`, `requester.name`, `reviewer.id`, `reviewer.name` and `mailboxName`, the name resolved by the rules of chapter 5 at that moment, so every later command, and every worktree, uses the same name.
+- **Present:** `init` reads it (an invalid file is a wrong call, as for every command), and adds only a missing key among those five. A key given as an option that differs from the file's value is a wrong call: the file decides, and the error says where to change it. A file with comments is not rewritten (rewriting would drop them): a missing key is then a wrong call that names the line to add.
+- **Never baked in:** `mailboxRoot`, and nothing from `FORGE_INTERCOM_MAILBOX` or `FORGE_INTERCOM_MAILBOX_ROOT`: those are a machine's or a test's, not the repository's. The name rules of chapter 5 decide `mailboxName` without the environment.
+- **Names:** `--requester <id>`, `--requester-name <name>`, `--reviewer <id>`, `--reviewer-name <name>`; the ids follow the participant id rule (lower-case letters, digits and hyphens, starting with a letter); a name left out is the id with its first letter in upper case. Chapter 6's signature had the ids only; chapter 11's first switch-over needs the names too.
+
+### 18.6 The record, and `--update`
+
+`AI/Forge.AI.InterCom/init.json` records the tool's version, the kits chosen, and every generated file: its path and the SHA-256 of its normalised text. **Normalised:** decoded as UTF-8, a BOM dropped, every CRLF turned into LF. A file checked out with CRLF on another machine (`core.autocrlf`) thus has the same hash as the LF file `init` wrote.
+
+**Paths in the record** are checked before any write or delete: relative, with forward slashes, without `..` or a root, and one of the paths a kit of this or an earlier version writes. The record is a tracked file anyone can edit; a path outside these is an error, and nothing is written.
+
+**Writing:** every file atomically (a temporary file beside it and a replacing rename, the foreign-handle retry of chapter 5), and the record last. An interrupted run is finished by the next one, because a file whose text already equals its new rendering counts as up to date, whatever the record says (case 4).
+
+**The cases**, each with its line. Before writing anything, `init` decides every file; a conflict stops the whole run, and nothing is written.
+
+| | Situation | What `init` does | Line |
+| --- | --- | --- | --- |
+| 1 | `init` without a record, no file in the way | writes the settings, every file, then the record | `WROTE <path>` per file |
+| 2 | `init` without a record, a target file already there | nothing at all (exit 1) | `CONFLICT <path>: it is not a file of forge-intercom init`, then `ERROR …` |
+| 3 | plain `init` with a record | nothing (exit 1) | `ERROR … already initialised; run init --update` |
+| 4 | `--update`, the file's text equals the new rendering | nothing to write; the record gets its hash | `UNCHANGED <path>` |
+| 5 | `--update`, the file unchanged since the record, the rendering differs | writes the new rendering | `UPDATED <path>` |
+| 6 | `--update`, the file changed by hand since the record | keeps it; the record keeps the old hash, so it stays named | `KEPT <path>: changed by hand; delete it and run init --update for the new version` |
+| 7 | `--update`, a recorded file deleted | writes it again: the kit needs it; dropping a kit is `--…-kit none` | `WROTE <path>` |
+| 8 | `--update`, a file of the kit that the record does not know (a newer version or a kit added), the path free | writes it | `WROTE <path>` |
+| 9 | as 8, but the path taken | nothing at all (exit 1) | `CONFLICT <path>: …`, then `ERROR …` |
+| 10 | `--update`, a recorded file that no kit writes any more (a newer version, or a kit set to `none`), unchanged | deletes it | `REMOVED <path>` |
+| 11 | as 10, but changed by hand | keeps it, and drops it from the record | `KEPT <path>: no longer generated; changed by hand, so left in place` |
+| 12 | `--update` without a record | nothing (exit 1) | `ERROR … not initialised; run init` |
+
+A change of the ids or the names in the settings needs no case of its own: every file renders anew, and cases 4–6 apply.
+
+### 18.7 The mailbox's `README.md`
+
+The mailbox lies outside the repository, and every worktree shares it, so the record cannot own its `README.md`. Its own rule:
+- `init` and `init --update` create the mailbox if it is not there (the start-up check of chapter 5) and write `README.md` into it if there is none, or replace it if its first line is the tool's marker (`<!-- forge-intercom: mailbox readme -->`): then it is the tool's own.
+- A `README.md` without the marker (a person's, or an older protocol's copy) is left alone: `KEPT <mailbox>/README.md: not written by forge-intercom`.
+- Its text: what the folder is, the file names, that the tool writes the letters, and which repository's settings name the mailbox. It is not a letter (its name is not one), so no command reads it.
+
+### 18.8 The line for the instruction file
+
+`init` changes no instruction file of the repository. It prints the line to add, one line:
+
+```text
+ADD-LINE <file>: <the line>
+```
+
+The line names the three generated files and the kit files, with the two names, e.g. "The letters between {{requester.name}} (requester) and {{reviewer.name}} (reviewer): `AI/Forge.AI.InterCom/protocol.md`; …". `<file>` is `AGENTS.md` when it exists (Codex reads it, and Claude Code through a `CLAUDE.md` that imports it), else `CLAUDE.md` when it exists, else `AGENTS.md`. When that file already holds the line, `init` says `LINE-PRESENT <file>` instead.
+
+### 18.9 The lines and the exit codes
+
+`MAILBOX <path> (<rule>)` as every command; `SETTINGS <path> written|completed <keys>|unchanged`; per file one of `WROTE`, `UPDATED`, `UNCHANGED`, `KEPT`, `REMOVED`, `CONFLICT`; the mailbox's `README.md` with the same words and its full path; `ADD-LINE` or `LINE-PRESENT`; at the end `INIT done` with the counts. Exit 0 when done; 1 for a wrong call, a conflict or a wrong record (nothing written); 2 when the mailbox cannot be used or a file cannot be written. The README's list of prefixes gets them (invariant 9).
+
+### 18.10 The reviewer's kit: the Codex turn
+
+The kit turns the reviewer's operating notes of today into the tool's terms (18.2), and keeps the life cycle the reviewer measured (chapter 8; letter 70: 24.4 s in an active turn, 259.5 s in a closed one):
+1. At start: `pending`, then `inbox --replace` in the active turn's command session, kept running without an end.
+2. The output is read at most 5 seconds apart. A process that runs and a path that is printed prove only that a letter was noticed, not that someone reads it.
+3. A `REQUEST` line: open the letter, recognise its language, and as the next action `respond --receipt … --progress …` in that language, within the receipt window. The review comes after the receipt.
+4. The review reads the worktree the letter names, writes nothing in it, and keeps a reproduction outside it (`reviewer.md`).
+5. `respond --reply`; check the `SENT` line; tell the person the verdict and the letter's number in an interim message; go back to the output.
+6. `pending` at start, after a break, and every minute while the output is quiet; an `inbox` that exits: read its last line, start it again with `--replace`, then `pending`.
+7. A restricted sandbox (`workspace-write`) needs the mailbox as a writable root; the start-up check shows it when it does not work (chapter 11, item 4).
+8. The turn and the inbox run until the person asks them to stop.
+
+Waking a closed turn on its own stays out of the first version (chapter 8).
+
+### 18.11 Tests
+
+- **`init`:** every case of 18.6 on a scratch git layout built from files (as the locator tests do), with `--root` and `FORGE_INTERCOM_MAILBOX`; no test runs `init` in a real repository, and none touches Documents.
+- **Normalisation:** a generated file turned to CRLF, or given a BOM, is `UNCHANGED`, not `KEPT`.
+- **The record:** a path with `..`, a rooted path, and an unknown path are errors before any write.
+- **The settings:** absent, complete, missing a key, with comments, an option against the file; the environment's mailbox overrides never written.
+- **Drift:** every template renders with no placeholder left; every `dotnet forge-intercom …` command line in a template parses with the tool's own command line (the usage, not a run); every upper-case prefix a template names in backticks is one the code writes (gathered from the sources); the resources are there on both targets.
+- **Invariant 1:** the tests use neutral ids (`requester`, `reviewer`, or invented ones); chapter 11's ids appear only at the switch-over.
+- **Trials:** the built tool on a scratch repository (a folder with `git init`) and a scratch mailbox: `init`, a hand change, `--update`, a kit set to `none`. Never in a worktree of this repository, never in the code-review repository.
+
+### 18.12 Questions for the reviewer
+
+1. The Codex kit: does a Codex turn pick its instructions up from `AGENTS.md` pointing to `AI/Forge.AI.InterCom/codex.md`, or should the kit live elsewhere? What of the life cycle (18.10) would you change now that the tool's commands replace the script?
+2. The cases of 18.6: is one missing or wrong; is "a conflict writes nothing" right for `--update` too?
+3. Rendering the times into the files (18.4), or only naming the keys?
+4. The mailbox's `README.md` rule (18.7).
+5. What of today's reviewer notes must be in the generic kit, and what is the repository's own?
