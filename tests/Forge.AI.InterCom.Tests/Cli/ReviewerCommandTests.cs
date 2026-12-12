@@ -828,6 +828,31 @@ public sealed class ReviewerCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Inbox_AClockCorrection_ShouldNotReportAnUnreadableOwnLetterEarly()
+    {
+        // The reviewer, letter 88: how long an own letter has been unreadable is measured on the monotonic clock.
+        var request = await SendAsync();
+        await ReceiptAsync(request);
+        var reply = Path.Combine(_box, FromReviewer(3, LetterHeader.ForReply(Request(1, T0).Name, At(10))));
+        _clock.Now = At(19);
+        (Task<int> Run, SynchronizedLines Output) inbox;
+        using (new FileStream(reply, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            inbox = StartInbox();
+            await inbox.Output.WaitForAsync("WATCHING ", Patience);
+            _clock.Correct(TimeSpan.FromMinutes(5));
+            await NoLine(inbox.Output, "UNREADABLE");
+
+            _clock.Now = _clock.Now.AddSeconds(30);
+            (await inbox.Output.WaitForAsync("UNREADABLE ", Patience)).ShouldStartWith(
+                "UNREADABLE 03_reviewer_to_requester.md: ");
+        }
+
+        await NoLine(inbox.Output, "OVERDUE");
+        await Stop(inbox.Run);
+    }
+
+    [Fact]
     public async Task Inbox_AnInTimeReplyRenamedUnderTheLock_ShouldNeverBeCalledOverdue()
     {
         // The reviewer, letter 88: a reply stamped in time stays out of sight until its rename, under the publish lock.

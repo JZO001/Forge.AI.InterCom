@@ -734,6 +734,56 @@ public sealed class RequesterCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Watch_AClockCorrection_ShouldNeitherReportAnUnreadableLetterNorSettleOneEarly()
+    {
+        // The reviewer, letter 88: the stuck time and the settle time are measured on the monotonic clock.
+        _tool.With("FORGE_INTERCOM_SETTLE_SECONDS", "3");
+        using var stop = new CancellationTokenSource();
+        var (run, output) = _tool.Start("watch --minutes 30", stop.Token);
+        await output.WaitForAsync("WATCHING", Patience);
+        MailboxFiles.Publish(_box, 1, "reviewer", "requester", header: null, "# By hand\n");
+
+        using (new FileStream(Path.Combine(_box, "02_reviewer_to_requester.md"), FileMode.CreateNew,
+                   FileAccess.ReadWrite, FileShare.None))
+        {
+            await StillRunning(run);
+            _clock.Correct(TimeSpan.FromMinutes(20));
+            await StillRunning(run);
+            output.Lines.ShouldNotContain(line => line.StartsWith("UNREADABLE", StringComparison.Ordinal) ||
+                line.StartsWith("NEW", StringComparison.Ordinal));
+
+            _clock.Now = _clock.Now.AddSeconds(30);
+            await output.WaitForAsync("UNREADABLE 02_reviewer_to_requester.md", Patience);
+            await output.WaitForAsync("NEW 01_reviewer_to_requester.md", Patience);
+        }
+
+        await stop.CancelAsync();
+        await Finish(run);
+    }
+
+    [Fact]
+    public async Task Wait_ForARequestUnreadableThroughAClockCorrection_ShouldReadItAgain()
+    {
+        // The reviewer, letter 88: the request's own read is held by the time passed, not by the clock's correction.
+        var request = await SendAsync();
+        FromReviewer(2, LetterHeader.ForReceipt(Request(1), At(0.5)));
+        Task<int> run;
+        SynchronizedLines output;
+
+        using (new FileStream(Path.Combine(_box, request), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            (run, output) = _tool.Start($"wait {request}", CancellationToken.None);
+            await StillRunning(run);
+            _clock.Correct(TimeSpan.FromHours(1));
+            await StillRunning(run);
+        }
+
+        await output.WaitForAsync("RECEIPT 02_reviewer_to_requester.md", Patience);
+        (await Finish(run)).ShouldBe(ExitCodes.Done);
+        output.Lines[^1].ShouldStartWith("NO-REPLY ");
+    }
+
+    [Fact]
     public async Task Watch_AnUnreadableLetter_ShouldBeReportedOnceThenAsNewWhenReadable()
     {
         using var stop = new CancellationTokenSource();
