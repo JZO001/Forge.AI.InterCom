@@ -103,17 +103,92 @@ public sealed class MailboxTests : IDisposable
         exception.Prefix.ShouldBe("MAILBOX-ERROR");
     }
 
+    private static async Task MarkRead(Mailbox mailbox, string participant, params string[] names)
+    {
+        using var held = await mailbox.LockAsync(CancellationToken.None);
+        await mailbox.MarkReadAsync(held, participant, names, CancellationToken.None);
+    }
+
     [Fact]
-    public void ReadMarks_ShouldBeKeptPerParticipant()
+    public async Task ReadMarks_ShouldBeKeptPerParticipant()
     {
         var mailbox = new Mailbox(_temp.CreateFolder("box"), TimeProvider.System);
 
-        mailbox.MarkRead("requester", ["02_reviewer_to_requester.md", "02_reviewer_to_requester.md"]);
-        mailbox.MarkRead("requester", ["04_reviewer_to_requester.md"]);
+        await MarkRead(mailbox, "requester", "02_reviewer_to_requester.md", "02_reviewer_to_requester.md");
+        await MarkRead(mailbox, "requester", "04_reviewer_to_requester.md");
 
         mailbox.ReadMarks("requester").ShouldBe(["02_reviewer_to_requester.md", "04_reviewer_to_requester.md"],
             ignoreOrder: true);
         mailbox.ReadMarks("reviewer").ShouldBeEmpty();
         File.ReadAllLines(Path.Combine(mailbox.ParticipantFolder("requester"), "read")).Length.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task ReadMarks_WhileAWriterHasTheFileOpen_ShouldStillBeRead()
+    {
+        var mailbox = new Mailbox(_temp.CreateFolder("box"), TimeProvider.System);
+        await MarkRead(mailbox, "requester", "02_reviewer_to_requester.md");
+        var file = Path.Combine(mailbox.ParticipantFolder("requester"), "read");
+
+        // An appender as File.AppendAllLines opens the file: writing, sharing reading only.
+        using (new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.Read))
+        {
+            mailbox.ReadMarks("requester").ShouldBe(["02_reviewer_to_requester.md"]);
+        }
+    }
+
+    [Fact]
+    public async Task MarkRead_WhileAnotherHandleBlocksTheFileForAMoment_ShouldWaitForIt()
+    {
+        var mailbox = new Mailbox(_temp.CreateFolder("box"), TimeProvider.System);
+        await MarkRead(mailbox, "requester", "02_reviewer_to_requester.md");
+        var file = Path.Combine(mailbox.ParticipantFolder("requester"), "read");
+
+        var blocker = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var marking = MarkRead(mailbox, "requester", "04_reviewer_to_requester.md");
+        await Task.Delay(200);
+        marking.IsCompleted.ShouldBeFalse();
+        await blocker.DisposeAsync();
+        await marking.WaitAsync(TimeSpan.FromSeconds(10));
+
+        mailbox.ReadMarks("requester").Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task LeftoverTemporaryFiles_ShouldBeRemovedWhenNoWriterCanOwnThem()
+    {
+        var mailbox = new Mailbox(_temp.CreateFolder("box"), TimeProvider.System, TimeSpan.FromSeconds(30));
+        mailbox.EnsureUsable();
+        var participant = mailbox.ParticipantFolder("requester");
+        Directory.CreateDirectory(participant);
+        string Leftover(string folder, string name, bool old)
+        {
+            var file = Path.Combine(folder, name);
+            File.WriteAllText(file, "x");
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow - (old ? TimeSpan.FromMinutes(5) : TimeSpan.Zero));
+            return file;
+        }
+
+        var oldProbe = Leftover(mailbox.StateFolder, "probe-old.tmp", old: true);
+        var freshProbe = Leftover(mailbox.StateFolder, "probe-fresh.tmp", old: false);
+        var oldInstance = Leftover(participant, "watch.instance.old.tmp", old: true);
+        var freshInstance = Leftover(participant, "watch.instance.fresh.tmp", old: false);
+        var freshPublish = Leftover(mailbox.StateFolder, "publish-fresh.tmp", old: false);
+
+        mailbox.EnsureUsable();
+
+        File.Exists(oldProbe).ShouldBeFalse();
+        File.Exists(oldInstance).ShouldBeFalse();
+        File.Exists(freshProbe).ShouldBeTrue();
+        File.Exists(freshInstance).ShouldBeTrue();
+        File.Exists(freshPublish).ShouldBeTrue("a publish's own is removed only under the publish lock");
+
+        using (var held = await mailbox.LockAsync(CancellationToken.None))
+        {
+            mailbox.Publish(held, "requester", "reviewer", LetterHeader.ForRequest, "# Plan\n");
+        }
+
+        File.Exists(freshPublish).ShouldBeFalse();
+        File.Exists(freshProbe).ShouldBeTrue();
     }
 }

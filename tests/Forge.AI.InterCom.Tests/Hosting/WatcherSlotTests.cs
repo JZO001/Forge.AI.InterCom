@@ -15,11 +15,99 @@ public sealed class WatcherSlotTests : IDisposable
 
     private Task<(ClaimOutcome Outcome, WatcherSlot? Slot, WatcherInstance? Other)> Claim(bool replace,
         TimeSpan? wait = null) =>
-        WatcherSlot.ClaimAsync(_folder, replace, wait ?? Short, TimeProvider.System, CancellationToken.None);
+        WatcherSlot.ClaimAsync(_folder, replace, wait ?? Short, TimeSpan.FromSeconds(10), TimeProvider.System,
+            CancellationToken.None);
 
     private string StopFile => Path.Combine(_folder, "watch.stop");
 
     private string InstanceFile => Path.Combine(_folder, "watch.instance");
+
+    private string LockFile => Path.Combine(_folder, "watch.lock");
+
+    /// <summary>A killed watcher's leftovers: its instance file stays, the operating system released its
+    /// lock.</summary>
+    private void KilledWatcherLeftovers()
+    {
+        Directory.CreateDirectory(_folder);
+        File.WriteAllText(InstanceFile, "instance=deadbeef pid=99999 since=2026-12-12T10:00:00.0000000Z");
+        File.WriteAllText(LockFile, string.Empty);
+    }
+
+    /// <summary>Holds a file open for a moment from another thread, as a foreign process would.</summary>
+    private static Task HoldForAMoment(FileStream handle, int milliseconds = 300) => Task.Run(async () =>
+    {
+        await Task.Delay(milliseconds);
+        await handle.DisposeAsync();
+    });
+
+    [Fact]
+    public async Task ALookAtTheLockForAMoment_ShouldNotPassAKilledWatcherOffAsRunning()
+    {
+        KilledWatcherLeftovers();
+        // The status command looks at the lock exactly like this.
+        var look = new FileStream(LockFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var released = HoldForAMoment(look);
+
+        var (outcome, slot, _) = await Claim(replace: false);
+        await released;
+
+        using (slot)
+        {
+            outcome.ShouldBe(ClaimOutcome.Claimed);
+            WatcherSlot.Running(_folder)!.Id.ShouldBe(slot!.Instance.Id);
+        }
+    }
+
+    [Fact]
+    public async Task AReaderOfTheInstanceFileForAMoment_ShouldNotStopAWatcherFromStarting()
+    {
+        KilledWatcherLeftovers();
+        // A reader as File.ReadAllText opens it: sharing reading only, which blocks the replacing rename.
+        var reader = new FileStream(InstanceFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var released = HoldForAMoment(reader);
+
+        var (outcome, slot, _) = await Claim(replace: false);
+        await released;
+
+        using (slot)
+        {
+            outcome.ShouldBe(ClaimOutcome.Claimed);
+            File.ReadAllText(InstanceFile).ShouldContain($"instance={slot!.Instance.Id}");
+            Directory.EnumerateFiles(_folder, "*.tmp").ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
+    public async Task ARunningWatcherBeingRead_ShouldStillBeSeenRunning()
+    {
+        var (_, first, _) = await Claim(replace: false);
+        using (first)
+        {
+            using (new FileStream(InstanceFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var second = await Claim(replace: false);
+
+                second.Outcome.ShouldBe(ClaimOutcome.Running);
+                second.Other!.Id.ShouldBe(first!.Instance.Id);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ALockFileThatCannotBeWritten_ShouldBeAnError_NotATakenLock()
+    {
+        Directory.CreateDirectory(_folder);
+        File.WriteAllText(LockFile, string.Empty);
+        File.SetAttributes(LockFile, FileAttributes.ReadOnly);
+        try
+        {
+            await Should.ThrowAsync<UnauthorizedAccessException>(() => Claim(replace: false));
+        }
+        finally
+        {
+            File.SetAttributes(LockFile, FileAttributes.Normal);
+        }
+    }
 
     private static async Task Until(Func<bool> condition)
     {

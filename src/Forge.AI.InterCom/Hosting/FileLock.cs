@@ -16,7 +16,10 @@ internal sealed class FileLock : IDisposable
 
     public string Path { get; }
 
-    /// <summary>Takes the lock if it is free; null when another handle holds it.</summary>
+    /// <summary>
+    /// Takes the lock if it is free; null when another handle holds it. A denied access is not a held lock (a
+    /// read-only file, a missing permission): it is thrown, so the mailbox shows as unusable, not as taken.
+    /// </summary>
     public static FileLock? TryAcquire(string path)
     {
         try
@@ -25,10 +28,6 @@ internal sealed class FileLock : IDisposable
             return new FileLock(stream, path);
         }
         catch (IOException)
-        {
-            return null;
-        }
-        catch (UnauthorizedAccessException)
         {
             return null;
         }
@@ -56,7 +55,10 @@ internal sealed class FileLock : IDisposable
         }
     }
 
-    /// <summary>Whether another handle holds the lock now: a moment's look, the answer may change at once.</summary>
+    /// <summary>
+    /// Whether another handle holds the lock now: a moment's look, the answer may change at once. The look itself
+    /// opens the file for a moment, so a lock taker must try again for a moment before it trusts a held lock.
+    /// </summary>
     public static bool IsHeld(string path)
     {
         if (!File.Exists(path))
@@ -70,11 +72,11 @@ internal sealed class FileLock : IDisposable
                 FileShare.ReadWrite | FileShare.Delete);
             return false;
         }
-        catch (IOException)
+        catch (FileNotFoundException)
         {
-            return true;
+            return false;
         }
-        catch (UnauthorizedAccessException)
+        catch (IOException)
         {
             return true;
         }

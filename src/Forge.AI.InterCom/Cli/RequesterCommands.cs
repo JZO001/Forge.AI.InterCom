@@ -14,7 +14,7 @@ internal static class RequesterCommands
             "wait" => WaitCommandAsync(arguments, session, cancellationToken),
             "watch" => WatchAsync(arguments, session, cancellationToken),
             "status" => Task.FromResult(Status(arguments, session)),
-            "read" => Task.FromResult(Read(arguments, session)),
+            "read" => ReadAsync(arguments, session, cancellationToken),
             "next" => Task.FromResult(Next(arguments, session)),
             _ => throw InterComException.WrongCall($"Unknown command '{arguments.Command}'."),
         };
@@ -70,15 +70,14 @@ internal static class RequesterCommands
     private static async Task<int> WaitAsync(Session session, string requestName, CancellationToken cancellationToken)
     {
         var mailbox = session.Mailbox;
-        var letters = mailbox.ReadLetters();
-        var request = letters.FirstOrDefault(letter => letter.FileName == requestName) ??
-            throw InterComException.WrongCall($"No letter {requestName} in {mailbox.Path}.");
+        var request = await FindRequestAsync(session, requestName, cancellationToken).ConfigureAwait(false);
         if (!session.IsMyRequest(request))
         {
             throw InterComException.WrongCall(
                 $"{requestName} is not a request of '{session.Me.Id}' to '{session.Other.Id}'.");
         }
 
+        var letters = mailbox.ReadLetters();
         var atStart = letters.Select(letter => letter.FileName).ToHashSet(StringComparer.Ordinal);
         var reported = new HashSet<string>(StringComparer.Ordinal);
         var time = session.Context.Time;
@@ -150,6 +149,34 @@ internal static class RequesterCommands
         }
     }
 
+    /// <summary>
+    /// The request to wait for. A request that cannot be read this moment (a sync client or a scanner has it open) is
+    /// read again until <c>stuckSeconds</c>: only a readable one can say whether it is a request.
+    /// </summary>
+    private static async Task<Letter> FindRequestAsync(Session session, string requestName,
+        CancellationToken cancellationToken)
+    {
+        var time = session.Context.Time;
+        var since = time.GetUtcNow();
+        while (true)
+        {
+            var letter = session.Mailbox.ReadLetters().FirstOrDefault(letter => letter.FileName == requestName) ??
+                throw InterComException.WrongCall($"No letter {requestName} in {session.Mailbox.Path}.");
+            if (!letter.Unreadable)
+            {
+                return letter;
+            }
+
+            if (time.GetUtcNow() - since >= session.Settings.Stuck)
+            {
+                throw InterComException.Unusable("MAILBOX-ERROR",
+                    $"{letter.Path} could not be read for {Output.Seconds(session.Settings.StuckSeconds)} s.");
+            }
+
+            await Task.Delay(session.Settings.Poll, time, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     private static void Report(Session session, RequestState state, IReadOnlyList<Letter> letters,
         HashSet<string> atStart, HashSet<string> reported)
     {
@@ -202,7 +229,8 @@ internal static class RequesterCommands
         var time = session.Context.Time;
         // The take-over waits by the wall clock: it is an operational timeout, not a protocol time.
         var (outcome, slot, other) = await WatcherSlot.ClaimAsync(session.Mailbox.ParticipantFolder(session.Me.Id),
-            replace, session.Settings.Replace, TimeProvider.System, cancellationToken).ConfigureAwait(false);
+            replace, session.Settings.Replace, session.Settings.Stuck, TimeProvider.System, cancellationToken)
+            .ConfigureAwait(false);
         if (outcome == ClaimOutcome.Running)
         {
             session.Line($"RUNNING {other!.Describe()}");
@@ -317,7 +345,8 @@ internal static class RequesterCommands
         return ExitCodes.Done;
     }
 
-    private static int Read(Arguments arguments, Session session)
+    private static async Task<int> ReadAsync(Arguments arguments, Session session,
+        CancellationToken cancellationToken)
     {
         arguments.Done(1, int.MaxValue, "read <letter>...");
         var unknown = arguments.Positional.FirstOrDefault(name => LetterName.Parse(name) is null);
@@ -327,7 +356,12 @@ internal static class RequesterCommands
         }
 
         session.Mailbox.EnsureUsable();
-        session.Mailbox.MarkRead(session.Me.Id, arguments.Positional);
+        using (var held = await session.Mailbox.LockAsync(cancellationToken).ConfigureAwait(false))
+        {
+            await session.Mailbox.MarkReadAsync(held, session.Me.Id, arguments.Positional, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         session.Line($"READ {string.Join(' ', arguments.Positional)}");
         return ExitCodes.Done;
     }

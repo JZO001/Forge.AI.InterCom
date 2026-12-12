@@ -56,6 +56,8 @@ internal sealed class Mailbox
         {
             throw InterComException.Unusable("MAILBOX-ERROR", $"{Path} {step}: {exception.Message}", exception);
         }
+
+        RemoveLeftovers(holdingPublishLock: false);
     }
 
     /// <summary>The letters in the folder, by number. A file that is not a letter (the README) is left out.</summary>
@@ -78,8 +80,8 @@ internal sealed class Mailbox
             .ToList();
     }
 
-    /// <summary>Takes the shared publish lock; a lock that stays taken for <c>stuckSeconds</c> makes the mailbox
-    /// unusable.</summary>
+    /// <summary>Takes the shared publish lock, under which letters are published and read marks written; a lock that
+    /// stays taken for <c>stuckSeconds</c> makes the mailbox unusable.</summary>
     public async Task<FileLock> LockAsync(CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(StateFolder);
@@ -99,6 +101,7 @@ internal sealed class Mailbox
         string body)
     {
         ArgumentNullException.ThrowIfNull(heldLock);
+        RemoveLeftovers(holdingPublishLock: true);
         var number = ReadLetters().Select(letter => letter.Name.Number).DefaultIfEmpty(0).Max() + 1;
         for (var attempt = 0; attempt < 100; attempt++, number++)
         {
@@ -141,26 +144,86 @@ internal sealed class Mailbox
     private bool NumberTaken(int number) => Directory.EnumerateFiles(Path, "*.md")
         .Any(file => LetterName.Parse(System.IO.Path.GetFileName(file))?.Number == number);
 
-    /// <summary>The letters a participant has marked read.</summary>
+    /// <summary>The letters a participant has marked read, read without blocking a writer of the marks.</summary>
     public HashSet<string> ReadMarks(string participant)
     {
+        var marks = new HashSet<string>(StringComparer.Ordinal);
         var file = System.IO.Path.Combine(ParticipantFolder(participant), "read");
-        return File.Exists(file)
-            ? File.ReadAllLines(file).Select(line => line.Trim()).Where(line => line.Length > 0)
-                .ToHashSet(StringComparer.Ordinal)
-            : new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Utf8NoBom, detectEncodingFromByteOrderMarks: true);
+            while (reader.ReadLine() is { } line)
+            {
+                if (line.Trim() is { Length: > 0 } name)
+                {
+                    marks.Add(name);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // Nothing marked yet.
+        }
+
+        return marks;
     }
 
-    /// <summary>Marks letters read for a participant.</summary>
-    public void MarkRead(string participant, IEnumerable<string> fileNames)
+    /// <summary>
+    /// Marks letters read for a participant. The caller holds the publish lock, so two markers never write at once;
+    /// a reader or another handle that has the file open for a moment is waited for.
+    /// </summary>
+    public async Task MarkReadAsync(FileLock heldLock, string participant, IEnumerable<string> fileNames,
+        CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(heldLock);
         var folder = ParticipantFolder(participant);
         Directory.CreateDirectory(folder);
         var known = ReadMarks(participant);
         var added = fileNames.Where(known.Add).ToList();
-        if (added.Count > 0)
+        if (added.Count == 0)
         {
-            File.AppendAllLines(System.IO.Path.Combine(folder, "read"), added, Utf8NoBom);
+            return;
+        }
+
+        var file = System.IO.Path.Combine(folder, "read");
+        var bytes = Utf8NoBom.GetBytes(string.Concat(added.Select(name => name + "\n")));
+        await FileRetry.RunAsync(() =>
+        {
+            using var stream = new FileStream(file, FileMode.Append, FileAccess.Write,
+                FileShare.ReadWrite | FileShare.Delete);
+            stream.Write(bytes);
+        }, _stuck, $"{file} could not be written", cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Removes the temporary files a killed process left behind. A publish's own is removed under the publish lock,
+    /// where no other publish can be writing one; the others (a probe, a watcher's instance or stop request) only once
+    /// they are older than <c>stuckSeconds</c>, which no live writer's ever is. A file time decides here, not a
+    /// protocol question.
+    /// </summary>
+    private void RemoveLeftovers(bool holdingPublishLock)
+    {
+        var tooOld = DateTime.UtcNow - _stuck;
+        var candidates = Directory.EnumerateFiles(StateFolder, "*.tmp")
+            .Concat(Directory.EnumerateDirectories(StateFolder)
+                .SelectMany(folder => Directory.EnumerateFiles(folder, "*.tmp")));
+        foreach (var file in candidates)
+        {
+            var publishTemporary = System.IO.Path.GetFileName(file).StartsWith("publish-", StringComparison.Ordinal) &&
+                System.IO.Path.GetDirectoryName(file) == StateFolder;
+            try
+            {
+                if (publishTemporary ? holdingPublishLock : File.GetLastWriteTimeUtc(file) < tooOld)
+                {
+                    File.Delete(file);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // In use or gone: the next look tries again.
+            }
         }
     }
 

@@ -42,7 +42,8 @@ public sealed class RequesterCommandTests : IDisposable
         return lines.Single(line => line.StartsWith("SENT ", StringComparison.Ordinal)).Split(' ')[1];
     }
 
-    /// <summary>Awaits a started command, never longer than the patience: a broken rule fails, it does not hang.</summary>
+    /// <summary>Awaits a started command, never longer than the patience: a broken rule fails, it does not
+    /// hang.</summary>
     private static Task<int> Finish(Task<int> run) => run.WaitAsync(Patience);
 
     /// <summary>Gives the tool a few polls by the wall clock, then checks that it has not ended.</summary>
@@ -237,6 +238,44 @@ public sealed class RequesterCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Wait_ForARequestThatCannotBeReadThisMoment_ShouldReadItAgain()
+    {
+        var request = await SendAsync();
+        FromReviewer(2, LetterHeader.ForReceipt(Request(1), At(0.5)));
+        var path = Path.Combine(_box, request);
+        Task<int> run;
+        SynchronizedLines output;
+
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            (run, output) = _tool.Start($"wait {request}", CancellationToken.None);
+            await StillRunning(run);
+            output.Lines.ShouldBeEmpty();
+        }
+
+        await output.WaitForAsync("RECEIPT 02_reviewer_to_requester.md", Patience);
+        FromReviewer(3, LetterHeader.ForReply(Request(1), At(1)));
+        (await Finish(run)).ShouldBe(ExitCodes.Done);
+        output.Lines[^1].ShouldBe("REPLY 03_reviewer_to_requester.md");
+    }
+
+    [Fact]
+    public async Task Wait_ForARequestThatStaysUnreadable_ShouldGiveUpAfterStuckSeconds()
+    {
+        var request = await SendAsync();
+        var path = Path.Combine(_box, request);
+
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var (run, _) = _tool.Start($"wait {request}", CancellationToken.None);
+            await StillRunning(run);
+            _clock.Now = T0.AddSeconds(30);
+
+            (await Finish(run)).ShouldBe(ExitCodes.Unusable);
+        }
+    }
+
+    [Fact]
     public async Task Wait_StartedAgainAfterALateReceipt_ShouldGiveTheSameNoReceipt()
     {
         var request = await SendAsync();
@@ -328,6 +367,43 @@ public sealed class RequesterCommandTests : IDisposable
         (await _tool.RunAsync("status")).Lines
             .ShouldAllBe(line => !line.StartsWith("UNREAD", StringComparison.Ordinal));
         (await _tool.RunAsync("next")).Lines.Single().ShouldBe("03_requester_to_reviewer.md");
+    }
+
+    [Fact]
+    public async Task Read_ShouldWriteItsMarksUnderThePublishLock()
+    {
+        await SendAsync();
+        var lockPath = Path.Combine(_box, ".intercom", "publish.lock");
+        Task<int> run;
+
+        using (FileLock.TryAcquire(lockPath).ShouldNotBeNull())
+        {
+            (run, _) = _tool.Start("read 02_reviewer_to_requester.md", CancellationToken.None);
+            await StillRunning(run);
+        }
+
+        (await Finish(run)).ShouldBe(ExitCodes.Done);
+    }
+
+    [Fact]
+    public async Task Watch_WithALockFileThatCannotBeWritten_ShouldSayTheMailboxIsUnusable()
+    {
+        var folder = Path.Combine(_box, ".intercom", "requester");
+        Directory.CreateDirectory(folder);
+        var lockFile = Path.Combine(folder, "watch.lock");
+        File.WriteAllText(lockFile, string.Empty);
+        File.SetAttributes(lockFile, FileAttributes.ReadOnly);
+        try
+        {
+            var (code, lines) = await _tool.RunAsync("watch --minutes 1");
+
+            code.ShouldBe(ExitCodes.Unusable);
+            lines[^1].ShouldStartWith("MAILBOX-ERROR ");
+        }
+        finally
+        {
+            File.SetAttributes(lockFile, FileAttributes.Normal);
+        }
     }
 
     [Fact]

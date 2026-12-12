@@ -61,6 +61,13 @@ internal sealed class WatcherSlot : IDisposable
     private const string InstanceFile = "watch.instance";
     private const string StopFile = "watch.stop";
 
+    /// <summary>
+    /// How long a held lock may be someone else's moment: the status command's look, a virus scanner or a sync client
+    /// opens the file for a moment, while a running watcher holds it without a break. Only a lock still held after
+    /// this is a watcher's; a killed watcher's instance file stays behind, so it alone proves nothing.
+    /// </summary>
+    private static readonly TimeSpan Moment = TimeSpan.FromSeconds(1);
+
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly FileLock _lock;
@@ -79,39 +86,64 @@ internal sealed class WatcherSlot : IDisposable
     /// <param name="folder">The role's own state folder in the mailbox.</param>
     /// <param name="replace">Ask the running watcher to go, and take its place.</param>
     /// <param name="replaceWait">How long to wait for the running watcher to go.</param>
-    /// <param name="time">The clock.</param>
+    /// <param name="stuck">How long a file of the slot may stay blocked before the mailbox counts as unusable.</param>
+    /// <param name="time">The wall clock: every wait here is operational, not a protocol time.</param>
     /// <param name="cancellationToken">Stops the waiting.</param>
     public static async Task<(ClaimOutcome Outcome, WatcherSlot? Slot, WatcherInstance? Other)> ClaimAsync(
-        string folder, bool replace, TimeSpan replaceWait, TimeProvider time, CancellationToken cancellationToken)
+        string folder, bool replace, TimeSpan replaceWait, TimeSpan stuck, TimeProvider time,
+        CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(folder);
         var lockPath = Path.Combine(folder, LockFile);
-        var held = FileLock.TryAcquire(lockPath);
+        var held = await FileLock.AcquireAsync(lockPath, Moment, time, cancellationToken).ConfigureAwait(false);
         if (held is null)
         {
             var running = await RunningInstanceAsync(folder, time, cancellationToken).ConfigureAwait(false);
-            if (!replace || running is null)
+            if (!replace)
             {
                 return (running is null ? ClaimOutcome.Busy : ClaimOutcome.Running, null, running);
             }
 
-            var request = Guid.NewGuid().ToString("N");
-            WriteAtomically(Path.Combine(folder, StopFile), string.Create(CultureInfo.InvariantCulture,
-                $"target={running.Id} request={request} sent={time.GetUtcNow().UtcDateTime:O}"));
+            string? request = null;
+            if (running is not null)
+            {
+                request = Guid.NewGuid().ToString("N");
+                await WriteAtomicallyAsync(Path.Combine(folder, StopFile), string.Create(CultureInfo.InvariantCulture,
+                        $"target={running.Id} request={request} sent={time.GetUtcNow().UtcDateTime:O}"), stuck,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
             held = await FileLock.AcquireAsync(lockPath, replaceWait, time, cancellationToken).ConfigureAwait(false);
-            RemoveStopRequest(folder, request);
+            if (request is not null)
+            {
+                RemoveStopRequest(folder, request);
+
+                // The running watcher may have read the request just before it was taken back: let it go first.
+                held ??= await FileLock.AcquireAsync(lockPath, Moment, time, cancellationToken).ConfigureAwait(false);
+            }
+
             if (held is null)
             {
                 var now = ReadInstance(folder);
-                return now is not null && now.Id != running.Id
+                return now is not null && now.Id != running?.Id
                     ? (ClaimOutcome.Running, null, now)
                     : (ClaimOutcome.Busy, null, now ?? running);
             }
         }
 
-        var instance = new WatcherInstance(Guid.NewGuid().ToString("N"), Environment.ProcessId, time.GetUtcNow());
-        WriteAtomically(Path.Combine(folder, InstanceFile), instance.Format());
-        return (ClaimOutcome.Claimed, new WatcherSlot(held, folder, instance), null);
+        try
+        {
+            var instance = new WatcherInstance(Guid.NewGuid().ToString("N"), Environment.ProcessId,
+                time.GetUtcNow());
+            await WriteAtomicallyAsync(Path.Combine(folder, InstanceFile), instance.Format(), stuck, cancellationToken)
+                .ConfigureAwait(false);
+            return (ClaimOutcome.Claimed, new WatcherSlot(held, folder, instance), null);
+        }
+        catch
+        {
+            held.Dispose();
+            throw;
+        }
     }
 
     /// <summary>The role's running watcher, if any: the lock is held and the instance file names it.</summary>
@@ -167,11 +199,16 @@ internal sealed class WatcherSlot : IDisposable
         }
     }
 
+    /// <summary>A small file's text, read without blocking its writer; null when it is not there or not readable
+    /// now.</summary>
     private static string? ReadText(string path)
     {
         try
         {
-            return File.Exists(path) ? File.ReadAllText(path) : null;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Utf8NoBom, detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -179,11 +216,27 @@ internal sealed class WatcherSlot : IDisposable
         }
     }
 
-    private static void WriteAtomically(string path, string text)
+    /// <summary>Writes a file whole: a temporary name, then a replacing rename, tried again while a reader has the
+    /// file open. The temporary file never stays behind.</summary>
+    private static async Task WriteAtomicallyAsync(string path, string text, TimeSpan stuck,
+        CancellationToken cancellationToken)
     {
         var temporary = path + $".{Guid.NewGuid():N}.tmp";
-        File.WriteAllText(temporary, text, Utf8NoBom);
-        File.Move(temporary, path, overwrite: true);
+        var moved = false;
+        try
+        {
+            await File.WriteAllTextAsync(temporary, text, Utf8NoBom, cancellationToken).ConfigureAwait(false);
+            await FileRetry.RunAsync(() => File.Move(temporary, path, overwrite: true), stuck,
+                $"{path} could not be replaced", cancellationToken).ConfigureAwait(false);
+            moved = true;
+        }
+        finally
+        {
+            if (!moved)
+            {
+                TryDelete(temporary);
+            }
+        }
     }
 
     private static void TryDelete(string path)
