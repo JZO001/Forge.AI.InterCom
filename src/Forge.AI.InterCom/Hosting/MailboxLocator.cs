@@ -87,8 +87,8 @@ internal static class MailboxLocator
             throw NotFound(startDirectory);
         }
 
-        // The main checkout's solution first (Zoltán, 2026-12-12): every worktree follows it, so a worktree of a branch
-        // without the solution file, or with a renamed one, still shares the main checkout's mailbox.
+        // The main checkout's solution first (the maintainer, 2026-12-12): every worktree follows it, so a worktree of
+        // a branch without the solution file, or with a renamed one, still shares the main checkout's mailbox.
         var mainName = git.MainCheckout is null ? null : Path.GetFileName(git.MainCheckout);
         if (git.MainCheckout is not null && SolutionName(git.MainCheckout, mainName) is { } mainSolution)
         {

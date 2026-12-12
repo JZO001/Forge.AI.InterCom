@@ -438,13 +438,13 @@ The inbox is a process: it keeps extending from the registered text whether or n
 - After the limit: `PROGRESS-SKIPPED … limit reached`, and the live deadline runs out.
 - The requester's side does not change.
 
-### 17.9 Names in the code (a question for Zoltán)
+### 17.9 Names in the code (decided: Zoltán, 2026-12-12)
 
 The XML documentation ships in the package (`tools/<tfm>/any/Forge.AI.InterCom.xml`) and names the reviewer agent twice (`WatcherSlot`). Six source comments and four test comments name a person or an agent. New comments in slice 2 cite roles ("the reviewer's letter 79").
 
-**The question:** rewrite the existing ones the same way?
+**The question was:** rewrite the existing ones the same way?
 
-**Recommendation:** yes. Invariant 1 covers the code, and the XML documentation makes the comments part of the package. The reviewer agrees (letter 85): role names in the XML that leaves in the package, and "the reviewer's letter 79" in working comments.
+**Decided** (Zoltán, 2026-12-12: "igen, cseréld le" ("yes, replace them")), as recommended, before the slice's code; the MailboxLocator comment too. Invariant 1 covers the code, and the XML documentation makes the comments part of the package. The reviewer agrees (letter 85): role names in the XML that leaves in the package, and "the reviewer's letter 79" in working comments.
 
 ### 17.10 Tests, and when the slice is done
 

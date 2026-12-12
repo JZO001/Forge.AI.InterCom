@@ -53,9 +53,9 @@ internal enum ClaimOutcome
 /// which the operating system releases when the process dies, and writes its instance id to <c>watch.instance</c>.
 /// <c>--replace</c> is the only way to take over: it asks the running instance, by its id, to go, and waits for the
 /// lock. Every stop request is a file of its own, <c>watch.stop.&lt;target instance&gt;.&lt;request&gt;</c>, so a
-/// replacer withdraws only its own and never another's (Aurora, letter 76: with one shared file, a replacer could
-/// delete the request another had just written). A watcher goes only when a stop request names its own instance; the
-/// clock and the process id are diagnostics. No process is ever stopped by its id.
+/// replacer withdraws only its own and never another's (the reviewer, letter 76: with one shared file, a replacer
+/// could delete the request another had just written). A watcher goes only when a stop request names its own instance;
+/// the clock and the process id are diagnostics. No process is ever stopped by its id.
 /// </summary>
 internal sealed class WatcherSlot : IDisposable
 {
@@ -160,8 +160,8 @@ internal sealed class WatcherSlot : IDisposable
         {
             // Every request left now names an instance that no longer holds the slot: a replacer killed before it
             // withdrew its own, or one still waiting for a watcher that has gone. Neither can stop anybody. They go
-            // before the new id is out (Aurora, letter 79): a request for the new id, written as soon as a replacer
-            // sees it, is valid and must stay. One for an old id that comes later stops nobody either.
+            // before the new id is out (the reviewer, letter 79): a request for the new id, written as soon as a
+            // replacer sees it, is valid and must stay. One for an old id that comes later stops nobody either.
             foreach (var leftover in StopRequests(folder, "*"))
             {
                 TryDelete(leftover);

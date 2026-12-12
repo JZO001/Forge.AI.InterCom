@@ -140,8 +140,9 @@ internal sealed class Mailbox
     /// Puts a file into place by a rename that never overwrites. Every attempt stamps and writes a fresh temporary
     /// file right before its rename (plan, chapter 5), so the publish time is the successful attempt's, never an
     /// earlier one's: a rename held up past a deadline by another handle (a scanner, a sync client holding the
-    /// temporary file) publishes a late letter, not one dated before the deadline (Aurora, letter 76). Such a handle
-    /// is waited for, at most <paramref name="stuck"/> by the wall clock; then the mailbox counts as unusable.
+    /// temporary file) publishes a late letter, not one dated before the deadline (the reviewer, letter 76). Such a
+    /// handle is waited for, at most <paramref name="stuck"/> by the wall clock; then the mailbox counts as
+    /// unusable.
     /// </summary>
     /// <returns>The successful attempt's stamp; null when the number turned out to be taken, by a file outside the
     /// lock, before or during an attempt. No temporary file of a failed attempt is left, unless a handle holds it (the

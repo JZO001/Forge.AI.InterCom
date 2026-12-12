@@ -137,8 +137,8 @@ internal static class RequesterCommands
         }
 
         // A later letter of the reviewer that cannot be read may be the answer: no negative decision while one is
-        // there, but not forever. Only such a letter counts (Aurora, letter 76): an outgoing letter or one of another
-        // pair cannot answer this request. Its clock is tied to its name, and starts anew for another letter.
+        // there, but not forever. Only such a letter counts (the reviewer, letter 76): an outgoing letter or one of
+        // another pair cannot answer this request. Its clock is tied to its name, and starts anew for another letter.
         bool Unreadable(IReadOnlyList<Letter> current, ref (string Name, DateTimeOffset Since)? held)
         {
             var stuck = UnreadableAfter(session, current, request);
@@ -288,8 +288,8 @@ internal static class RequesterCommands
                 var now = time.GetUtcNow();
                 var letters = session.Mailbox.ReadLetters();
 
-                // Read every round (Aurora, letter 76): a read in another process quiets a letter not reported yet (one
-                // still settling, a late receipt held back) in this run too, not only in the next.
+                // Read every round (the reviewer, letter 76): a read in another process quiets a letter not reported
+                // yet (one still settling, a late receipt held back) in this run too, not only in the next.
                 var read = await session.Mailbox.ReadMarksAsync(session.Me.Id, cancellationToken).ConfigureAwait(false);
                 ReportUnreadable(session, letters, now, after, unreadable);
                 foreach (var (receipt, request, deadline) in LateReceipts(session, letters, after, read))

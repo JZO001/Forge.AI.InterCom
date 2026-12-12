@@ -244,7 +244,7 @@ public sealed class WatcherSlotTests : IDisposable
     [Fact]
     public async Task AReplacerWithdrawingItsRequest_ShouldLeaveAnothersRequestInPlace()
     {
-        // Aurora, letter 76: B and C both ask A to go; B gives up and withdraws its request; C's must stay, or A,
+        // The reviewer, letter 76: B and C both ask A to go; B gives up and withdraws its request; C's must stay, or A,
         // looking between two polls, would see none.
         var (_, a, _) = await Claim(replace: false);
         // Each replacer first gives the lock a moment (1 s): B waits long enough for C's request to come.
@@ -275,9 +275,9 @@ public sealed class WatcherSlotTests : IDisposable
     [Fact]
     public async Task AReplacerAskingANewWatcherAsSoonAsItsIdIsOut_ShouldBeHeard()
     {
-        // Aurora, letter 79: the claim removed the leftover requests only after publishing the new id, so a replacer
-        // that read the id at once and asked it to go lost its request, and ended BUSY. B starts right after the
-        // publishing, and the claim waits until B's request is there.
+        // The reviewer, letter 79: the claim removed the leftover requests only after publishing the new id, so a
+        // replacer that read the id at once and asked it to go lost its request, and ended BUSY. B starts right after
+        // the publishing, and the claim waits until B's request is there.
         Task<(ClaimOutcome Outcome, WatcherSlot? Slot, WatcherInstance? Other)>? b = null;
         var (outcome, a, _) = await WatcherSlot.ClaimAsync(_folder, replace: false, Short, TimeSpan.FromSeconds(10),
             TimeProvider.System, async () =>

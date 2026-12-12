@@ -305,7 +305,8 @@ public sealed class RequesterCommandTests : IDisposable
     [Fact]
     public async Task Wait_AnUnreadableLetterThatCannotBeTheAnswer_ShouldNotHoldTheDecision()
     {
-        // Aurora reproduced it (letter 76): an earlier outgoing letter held open stopped the wait of another request.
+        // The reviewer reproduced it (letter 76): an earlier outgoing letter held open stopped the wait of another
+        // request.
         await SendAsync();
         var request = await SendAsync();
         _clock.Now = At(3);
@@ -687,7 +688,7 @@ public sealed class RequesterCommandTests : IDisposable
     [Fact]
     public async Task Watch_ALetterMarkedReadByAnotherProcessMeanwhile_ShouldNotBeReported()
     {
-        // Aurora, letter 76: the running watch read the marks only at its start.
+        // The reviewer, letter 76: the running watch read the marks only at its start.
         _tool.With("FORGE_INTERCOM_SETTLE_SECONDS", "3");
         using var stop = new CancellationTokenSource();
         var (run, output) = _tool.Start("watch --minutes 30", stop.Token);
