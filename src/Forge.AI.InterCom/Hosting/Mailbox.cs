@@ -14,6 +14,10 @@ internal sealed class Mailbox
 
     private const string ProbeStem = "probe-";
     private const string PublishStem = "publish-";
+    private const string ReadmeStem = "readme-";
+
+    /// <summary>The mailbox's own description, written by <c>init</c> (plan, chapter 18.7).</summary>
+    public const string ReadmeFileName = "README.md";
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
@@ -343,11 +347,58 @@ internal sealed class Mailbox
     /// </summary>
     private void RemoveLockedLeftovers()
     {
-        Temporaries.RemoveLeftovers(StateFolder, stem => stem == PublishStem);
+        Temporaries.RemoveLeftovers(StateFolder, stem => stem is PublishStem or ReadmeStem);
         foreach (var participant in Directory.EnumerateDirectories(StateFolder))
         {
             Temporaries.RemoveLeftovers(System.IO.Path.Combine(participant, ProgressNotes.FolderName),
                 ProgressNotes.IsTemporaryStem);
+        }
+    }
+
+    /// <summary>
+    /// Writes the mailbox's <c>README.md</c> (plan, chapter 18.7). The caller holds the publish lock, which also keeps
+    /// two <c>init</c> runs of two worktrees apart. Only a file whose first line is the tool's marker is replaced, and
+    /// only when its text differs; a person's file, or a folder in its place, is left alone.
+    /// </summary>
+    /// <returns>The output word (<c>WROTE</c>, <c>UPDATED</c>, <c>UNCHANGED</c>, <c>KEPT</c>) and, for <c>KEPT</c>,
+    /// why.</returns>
+    public async Task<(string Word, string? Reason)> WriteReadmeAsync(FileLock heldLock, string text,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(heldLock);
+        ArgumentNullException.ThrowIfNull(text);
+        var path = System.IO.Path.Combine(Path, ReadmeFileName);
+        var existing = await GeneratedFiles.LookAsync(path, _stuck, cancellationToken).ConfigureAwait(false);
+        switch (existing.Kind)
+        {
+            case DiskKind.Folder:
+                return ("KEPT", "a folder is in its place");
+            case DiskKind.NotUtf8:
+                return ("KEPT", "not written by forge-intercom");
+            case DiskKind.File when !existing.Text!.StartsWith(Templates.ReadmeMarker, StringComparison.Ordinal):
+                return ("KEPT", "not written by forge-intercom");
+            case DiskKind.File when existing.Text == GeneratedFiles.Normalise(text):
+                return ("UNCHANGED", null);
+        }
+
+        Directory.CreateDirectory(StateFolder);
+        var temporary = System.IO.Path.Combine(StateFolder, Temporaries.Name(ReadmeStem));
+        var moved = false;
+        try
+        {
+            await File.WriteAllTextAsync(temporary, text, Utf8NoBom, cancellationToken).ConfigureAwait(false);
+            var replace = existing.Kind == DiskKind.File;
+            await FileRetry.RunAsync(() => File.Move(temporary, path, replace), _stuck,
+                $"{path} could not be written", cancellationToken).ConfigureAwait(false);
+            moved = true;
+            return (replace ? "UPDATED" : "WROTE", null);
+        }
+        finally
+        {
+            if (!moved)
+            {
+                TryDelete(temporary);
+            }
         }
     }
 

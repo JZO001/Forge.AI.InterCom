@@ -1,0 +1,561 @@
+using System.Globalization;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Forge.AI.InterCom.Hosting;
+
+namespace Forge.AI.InterCom.Cli;
+
+/// <summary>
+/// <c>init</c> and <c>init --update</c> (plan, chapter 18): the settings file, the generated files and their record,
+/// the mailbox's <c>README.md</c>, and the line for each CLI's instruction file. Every file is decided before anything
+/// is written; a conflict writes nothing; the record is the run's journal, so an interrupted run is finished by the
+/// next one.
+/// </summary>
+internal static class InitCommand
+{
+    public const string Usage =
+        "init [--requester <id>] [--requester-name <name>] [--reviewer <id>] [--reviewer-name <name>] " +
+        "[--requester-kit claude-code|none] [--reviewer-kit codex|none] [--update]";
+
+    /// <summary>The options that take a value.</summary>
+    public static readonly string[] Valued =
+        ["requester", "requester-name", "reviewer", "reviewer-name", "requester-kit", "reviewer-kit"];
+
+    /// <summary>How long a second <c>init</c> on the same root waits for the first.</summary>
+    private static readonly TimeSpan RootLockWait = TimeSpan.FromSeconds(30);
+
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+    public static async Task<int> RunAsync(Arguments arguments, ToolContext context,
+        CancellationToken cancellationToken)
+    {
+        var options = new InitOptions(
+            arguments.Value("requester"), arguments.Value("requester-name"), arguments.Value("reviewer"),
+            arguments.Value("reviewer-name"), arguments.Value("requester-kit"), arguments.Value("reviewer-kit"),
+            arguments.Flag("update"));
+        var root = arguments.Value("root");
+        if (arguments.Value("as") is not null)
+        {
+            throw InterComException.WrongCall("init works for both sides: --as is not an option here.");
+        }
+
+        arguments.Done(0, 0, Usage);
+        var start = root is null ? context.StartDirectory : Path.GetFullPath(root, context.StartDirectory);
+        if (!Directory.Exists(start))
+        {
+            throw InterComException.WrongCall($"--root {start}: no such folder.");
+        }
+
+        var repositoryRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(
+            root is not null ? start : MailboxLocator.WorktreeRoot(start) ?? start));
+        using var rootLock = await LockRootAsync(repositoryRoot, cancellationToken).ConfigureAwait(false);
+        return await new InitRun(context, repositoryRoot, options).ExecuteAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The lock that keeps two <c>init</c> runs on one root apart (the reviewer, letter 97): a lock file in the
+    /// system's temporary folder, named by a hash of the root's full path, so the repository gets no extra file; the
+    /// operating system releases it with the process.
+    /// </summary>
+    private static async Task<FileLock> LockRootAsync(string root, CancellationToken cancellationToken)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "forge-intercom");
+        Directory.CreateDirectory(folder);
+        var key = Convert.ToHexString(SHA256.HashData(Utf8NoBom.GetBytes(root.ToUpperInvariant())))[..32];
+        var path = Path.Combine(folder, $"init-{key}.lock");
+        return await FileLock.AcquireAsync(path, RootLockWait, TimeProvider.System, cancellationToken)
+                .ConfigureAwait(false) ??
+            throw InterComException.Unusable("BUSY",
+                $"another init works in {root}, and did not finish in {Output.Seconds(RootLockWait.TotalSeconds)} s.");
+    }
+
+    /// <summary>The name a participant gets when none is given: the id with its first letter in upper case.</summary>
+    internal static string DefaultName(string id) =>
+        id.Length == 0 ? id : char.ToUpperInvariant(id[0]) + id[1..];
+
+    private sealed record InitOptions(
+        string? RequesterId, string? RequesterName, string? ReviewerId, string? ReviewerName, string? RequesterKit,
+        string? ReviewerKit, bool Update);
+
+    private enum Change
+    {
+        Write,
+        Update,
+        Unchanged,
+        Kept,
+        Remove,
+        Drop,
+        Conflict,
+    }
+
+    /// <summary>What <c>init</c> does with one path (plan, chapter 18.6, the cases).</summary>
+    private sealed record Decision(string Path, Change Change, string? Text, string? Hash, DiskFile Disk,
+        string? KeptHash, string? Reason);
+
+    private sealed class InitRun(ToolContext context, string root, InitOptions options)
+    {
+        private readonly Counts _counts = new();
+
+        private TimeSpan Stuck { get; set; } = TimeSpan.FromSeconds(30);
+
+        private void Line(string line) => Output.Line(context.Out, line);
+
+        public async Task<int> ExecuteAsync(CancellationToken cancellationToken)
+        {
+            // 1. The settings: the file and the code's defaults decide the templates, never the environment.
+            var settingsPath = Path.Combine(root, Settings.FileName);
+            var merge = MergeSettings(settingsPath);
+            var settings = Settings.Load(merge.Text, settingsPath, _ => null);
+            Stuck = settings.Stuck;
+
+            // 2. The record, and what this run is.
+            var recordPath = Path.Combine(root, GeneratedFiles.RecordPath.Replace('/', Path.DirectorySeparatorChar));
+            GeneratedFiles.CheckNoLink(root, GeneratedFiles.RecordPath);
+            var record = InitRecord.Read(recordPath);
+            if (record is null && options.Update)
+            {
+                throw InterComException.WrongCall($"{root} is not initialised: run init first.");
+            }
+
+            if (record is { Next: null } && !options.Update)
+            {
+                throw InterComException.WrongCall($"{root} is initialised already: run init --update.");
+            }
+
+            var requesterKit = Kit(options.RequesterKit ?? record?.RequesterKit ?? GeneratedFiles.ClaudeCodeKit,
+                GeneratedFiles.ClaudeCodeKit, "--requester-kit");
+            var reviewerKit = Kit(options.ReviewerKit ?? record?.ReviewerKit ?? GeneratedFiles.CodexKit,
+                GeneratedFiles.CodexKit, "--reviewer-kit");
+
+            // 3. Every file decided before anything is written; a conflict writes nothing.
+            var values = Templates.Values(settings, settings.MailboxName!);
+            var desired = GeneratedFiles.For(requesterKit, reviewerKit).ToDictionary(
+                file => file.Path, file => Templates.Render(Templates.Load(file.Template), values),
+                StringComparer.Ordinal);
+            var decisions = await DecideAsync(desired, record, cancellationToken).ConfigureAwait(false);
+            var conflicts = decisions.Where(decision => decision.Change == Change.Conflict).ToList();
+            if (conflicts.Count > 0)
+            {
+                foreach (var conflict in conflicts)
+                {
+                    Line($"CONFLICT {conflict.Path}: {conflict.Reason}");
+                }
+
+                var count = conflicts.Count.ToString(CultureInfo.InvariantCulture);
+                throw InterComException.WrongCall($"init wrote nothing: {count} file(s) in the way are not files " +
+                    "of forge-intercom init; move them away and run it again.");
+            }
+
+            // 4. The mailbox: with the environment, as every command finds it.
+            var located = Settings.Load(merge.Text, settingsPath, context.Environment);
+            var location = MailboxLocator.Resolve(context with { StartDirectory = root }, settingsPath, located);
+            var mailbox = new Mailbox(location.Path, context.Time, located.Stuck);
+            mailbox.EnsureUsable();
+            Line($"MAILBOX {location.Path} ({location.Source})");
+
+            // 5. The writes: the settings, the journal, the files, the record.
+            RemoveOwnLeftovers();
+            await WriteSettingsAsync(settingsPath, merge, cancellationToken).ConfigureAwait(false);
+            var files = await ApplyAsync(decisions, record, recordPath, requesterKit, reviewerKit, cancellationToken)
+                .ConfigureAwait(false);
+            await WriteRecordFileAsync(recordPath, new InitRecord
+            {
+                Tool = ToolVersion,
+                RequesterKit = requesterKit,
+                ReviewerKit = reviewerKit,
+                Files = files,
+            }, cancellationToken).ConfigureAwait(false);
+
+            // 6. The mailbox's README, under the publish lock that every worktree shares.
+            using (var heldLock = await mailbox.LockAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var readme = Templates.Render(Templates.Load(Templates.MailboxReadme), values);
+                var (word, reason) = await mailbox.WriteReadmeAsync(heldLock, readme, cancellationToken)
+                    .ConfigureAwait(false);
+                var path = Path.Combine(location.Path, Mailbox.ReadmeFileName);
+                Line(reason is null ? $"{word} {path}" : $"{word} {path}: {reason}");
+            }
+
+            // 7. The line for each CLI's instruction file.
+            InstructionLines(settings, requesterKit, reviewerKit);
+            Line(string.Create(CultureInfo.InvariantCulture,
+                $"INIT done: {_counts.Written} written, {_counts.Updated} updated, {_counts.Unchanged} unchanged, " +
+                $"{_counts.Kept} kept, {_counts.Removed} removed"));
+            return ExitCodes.Done;
+        }
+
+        private static string Kit(string value, string kit, string option) =>
+            value == kit || value == GeneratedFiles.NoKit
+                ? value
+                : throw InterComException.WrongCall($"{option} {value}: {kit} or {GeneratedFiles.NoKit}.");
+
+        /// <summary>The settings file's new text (null: unchanged), and how it changed (plan, chapter 18.5).</summary>
+        private SettingsMerge MergeSettings(string path)
+        {
+            GeneratedFiles.CheckNoLink(root, Settings.FileName);
+            var existing = File.Exists(path) ? File.ReadAllText(path) : null;
+            if (existing is not null)
+            {
+                // A file the tool cannot read is a wrong call here as for every command.
+                _ = Settings.Load(existing, path, _ => null);
+            }
+
+            var node = existing is null
+                ? new JsonObject()
+                : JsonNode.Parse(existing, new JsonNodeOptions { PropertyNameCaseInsensitive = true },
+                    new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true })
+                    as JsonObject ?? throw InterComException.WrongCall($"{path} is not a JSON object.");
+            var added = new List<string>();
+            var requesterId = Merge(node, "requester", "id", options.RequesterId, () => "requester", added, path);
+            Merge(node, "requester", "name", options.RequesterName, () => DefaultName(requesterId), added, path);
+            var reviewerId = Merge(node, "reviewer", "id", options.ReviewerId, () => "reviewer", added, path);
+            Merge(node, "reviewer", "name", options.ReviewerName, () => DefaultName(reviewerId), added, path);
+            if (!node.TryGetPropertyValue("mailboxName", out var name) || name is null)
+            {
+                // The name rules of chapter 5, without the environment: a test's or a machine's mailbox is never baked
+                // into the repository's settings.
+                node["mailboxName"] = MailboxLocator.DeriveName(root).Name;
+                added.Add("mailboxName");
+            }
+
+            if (added.Count == 0)
+            {
+                return new SettingsMerge(existing, existing, null, []);
+            }
+
+            if (existing is not null && HasComments(existing))
+            {
+                throw InterComException.WrongCall(
+                    $"{path} has comments, which a rewrite would drop: add {string.Join(", ", added)} by hand " +
+                    $"(e.g. \"mailboxName\": \"{node["mailboxName"]}\"), and run init again.");
+            }
+
+            var text = node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }).ReplaceLineEndings("\n") +
+                "\n";
+            return new SettingsMerge(text, existing, existing is null ? "written" : "completed", added);
+        }
+
+        /// <summary>One participant key: the file's value stands; an option against it is a wrong call; a missing one
+        /// is the option's, or the default.</summary>
+        private static string Merge(JsonObject node, string participant, string key, string? option,
+            Func<string> fallback, List<string> added, string path)
+        {
+            if (node[participant] is not JsonObject part)
+            {
+                part = [];
+                node[participant] = part;
+            }
+
+            if (part[key] is JsonValue present && present.TryGetValue<string>(out var value))
+            {
+                return option is null || option == value
+                    ? value
+                    : throw InterComException.WrongCall(
+                        $"--{participant}{(key == "id" ? string.Empty : "-name")} {option}: {path} says " +
+                        $"{participant}.{key} is '{value}'. The file decides: change it there.");
+            }
+
+            var chosen = option ?? fallback();
+            part[key] = chosen;
+            added.Add($"{participant}.{key}");
+            return chosen;
+        }
+
+        private static bool HasComments(string text)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(text, new JsonDocumentOptions
+                {
+                    CommentHandling = JsonCommentHandling.Disallow,
+                    AllowTrailingCommas = false,
+                });
+                return false;
+            }
+            catch (JsonException)
+            {
+                return true;
+            }
+        }
+
+        private async Task WriteSettingsAsync(string path, SettingsMerge merge, CancellationToken cancellationToken)
+        {
+            if (merge.How is null)
+            {
+                Line($"SETTINGS {path} unchanged");
+                return;
+            }
+
+            // Read again right before the write: an editor may have changed it since it was read.
+            var now = File.Exists(path)
+                ? await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)
+                : null;
+            if (now != merge.Existing)
+            {
+                throw InterComException.WrongCall($"{path} changed while init ran: run init again.");
+            }
+
+            GeneratedFiles.CheckNoLink(root, Settings.FileName);
+            if (!await GeneratedFiles.WriteAsync(path, merge.Text!, overwrite: merge.Existing is not null, Stuck,
+                    cancellationToken).ConfigureAwait(false))
+            {
+                throw InterComException.WrongCall($"{path} appeared while init ran: run init again.");
+            }
+
+            Line(merge.How == "written"
+                ? $"SETTINGS {path} written"
+                : $"SETTINGS {path} completed: {string.Join(", ", merge.Added)}");
+        }
+
+        /// <summary>The cases of plan chapter 18.6, for every path the kits or the record name.</summary>
+        private async Task<List<Decision>> DecideAsync(Dictionary<string, string> desired, InitRecord? record,
+            CancellationToken cancellationToken)
+        {
+            var paths = desired.Keys.Concat(record?.Files.Keys ?? Enumerable.Empty<string>())
+                .Concat(record?.Next?.Keys ?? Enumerable.Empty<string>())
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            var decisions = new List<Decision>();
+            foreach (var path in paths)
+            {
+                GeneratedFiles.CheckNoLink(root, path);
+                var disk = await GeneratedFiles.LookAsync(FullPath(path), Stuck, cancellationToken)
+                    .ConfigureAwait(false);
+                string? recorded = null;
+                string? next = null;
+                record?.Files.TryGetValue(path, out recorded);
+                record?.Next?.TryGetValue(path, out next);
+                var known = recorded is not null || next is not null;
+                var owned = disk.Hash is not null && (disk.Hash == recorded || disk.Hash == next);
+                var keptHash = recorded ?? next;
+                if (desired.TryGetValue(path, out var text))
+                {
+                    var hash = GeneratedFiles.Hash(text);
+                    decisions.Add(disk.Kind switch
+                    {
+                        DiskKind.Absent => new(path, Change.Write, text, hash, disk, null, null),
+                        DiskKind.Folder => new(path, Change.Conflict, null, null, disk, null,
+                            "a folder is in its place"),
+                        DiskKind.NotUtf8 when known => new(path, Change.Kept, null, null, disk, keptHash,
+                            "not valid UTF-8; delete it and run init --update for the new version"),
+                        DiskKind.NotUtf8 => new(path, Change.Conflict, null, null, disk, null,
+                            "it is not a file of forge-intercom init"),
+                        _ when disk.Hash == hash => new(path, Change.Unchanged, null, hash, disk, null, null),
+                        _ when owned => new(path, Change.Update, text, hash, disk, null, null),
+                        _ when known => new(path, Change.Kept, null, null, disk, keptHash,
+                            "changed by hand; delete it and run init --update for the new version"),
+                        _ => new(path, Change.Conflict, null, null, disk, null,
+                            "it is not a file of forge-intercom init"),
+                    });
+                }
+                else
+                {
+                    decisions.Add(disk.Kind switch
+                    {
+                        DiskKind.Absent => new(path, Change.Drop, null, null, disk, null, null),
+                        _ when owned => new(path, Change.Remove, null, null, disk, null, null),
+                        _ => new(path, Change.Kept, null, null, disk, null,
+                            "no longer generated; changed by hand, so left in place"),
+                    });
+                }
+            }
+
+            return decisions;
+        }
+
+        /// <summary>The journal, then every change, each checked again right before it; the record's files part as
+        /// the run leaves it.</summary>
+        private async Task<SortedDictionary<string, string>> ApplyAsync(List<Decision> decisions, InitRecord? record,
+            string recordPath, string requesterKit, string reviewerKit, CancellationToken cancellationToken)
+        {
+            var final = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            var changes = decisions.Where(decision => decision.Change is Change.Write or Change.Update or Change.Remove)
+                .ToList();
+            if (changes.Count > 0)
+            {
+                var journal = new InitRecord
+                {
+                    Tool = ToolVersion,
+                    RequesterKit = requesterKit,
+                    ReviewerKit = reviewerKit,
+                    Files = record?.Files ?? new SortedDictionary<string, string>(StringComparer.Ordinal),
+                    Next = new SortedDictionary<string, string?>(
+                        changes.ToDictionary(change => change.Path, change => change.Hash), StringComparer.Ordinal),
+                };
+                await WriteRecordFileAsync(recordPath, journal, cancellationToken).ConfigureAwait(false);
+            }
+
+            var done = 0;
+            foreach (var decision in decisions)
+            {
+                try
+                {
+                    var kept = await ApplyOneAsync(decision, cancellationToken).ConfigureAwait(false);
+                    if (kept is not null)
+                    {
+                        final[decision.Path] = kept;
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    var progress = string.Create(CultureInfo.InvariantCulture, $"{done} of {changes.Count}");
+                    throw InterComException.Unusable("ERROR", $"init stopped after {progress} changes: " +
+                        $"{exception.Message} Run init --update to finish it.", exception);
+                }
+
+                if (decision.Change is Change.Write or Change.Update or Change.Remove)
+                {
+                    done++;
+                }
+            }
+
+            return final;
+        }
+
+        /// <summary>One decision carried out; the hash the record keeps for the path, or null.</summary>
+        private async Task<string?> ApplyOneAsync(Decision decision, CancellationToken cancellationToken)
+        {
+            var path = decision.Path;
+            switch (decision.Change)
+            {
+                case Change.Unchanged:
+                    _counts.Unchanged++;
+                    Line($"UNCHANGED {path}");
+                    return decision.Hash;
+                case Change.Kept:
+                    _counts.Kept++;
+                    Line($"KEPT {path}: {decision.Reason}");
+                    return decision.KeptHash;
+                case Change.Drop:
+                    return null;
+            }
+
+            context.BeforeInitChange?.Invoke(path);
+            GeneratedFiles.CheckNoLink(root, path);
+            var full = FullPath(path);
+            var now = await GeneratedFiles.LookAsync(full, Stuck, cancellationToken).ConfigureAwait(false);
+            if (now.Kind != decision.Disk.Kind || now.Hash != decision.Disk.Hash)
+            {
+                // Changed between the decision and now (an editor, a person): never lost.
+                _counts.Kept++;
+                Line($"KEPT {path}: changed while init ran; run init --update again");
+                return decision.Change == Change.Write ? null : decision.Disk.Hash;
+            }
+
+            switch (decision.Change)
+            {
+                case Change.Remove:
+                    File.Delete(full);
+                    _counts.Removed++;
+                    Line($"REMOVED {path}");
+                    return null;
+                case Change.Write:
+                    if (!await GeneratedFiles.WriteAsync(full, decision.Text!, overwrite: false, Stuck,
+                            cancellationToken).ConfigureAwait(false))
+                    {
+                        _counts.Kept++;
+                        Line($"KEPT {path}: it appeared while init ran; run init --update again");
+                        return null;
+                    }
+
+                    _counts.Written++;
+                    Line($"WROTE {path}");
+                    return decision.Hash;
+                default:
+                    await GeneratedFiles.WriteAsync(full, decision.Text!, overwrite: true, Stuck, cancellationToken)
+                        .ConfigureAwait(false);
+                    _counts.Updated++;
+                    Line($"UPDATED {path}");
+                    return decision.Hash;
+            }
+        }
+
+        private async Task WriteRecordFileAsync(string recordPath, InitRecord record,
+            CancellationToken cancellationToken)
+        {
+            GeneratedFiles.CheckNoLink(root, GeneratedFiles.RecordPath);
+            await GeneratedFiles.WriteAsync(recordPath, record.Format(), overwrite: true, Stuck, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        /// <summary>The temporary files a killed init left beside the files it writes: under the root lock no other
+        /// init writes one, so any of them goes, whatever its age; only the tool's own names (Temporaries).</summary>
+        private void RemoveOwnLeftovers()
+        {
+            var ownNames = GeneratedFiles.KnownPaths.Append(GeneratedFiles.RecordPath).Append(Settings.FileName)
+                .GroupBy(path => path.Contains('/', StringComparison.Ordinal)
+                        ? path[..path.LastIndexOf('/')]
+                        : string.Empty,
+                    path => path[(path.LastIndexOf('/') + 1)..] + ".");
+            foreach (var folder in ownNames)
+            {
+                var stems = folder.ToHashSet(StringComparer.Ordinal);
+                Temporaries.RemoveLeftovers(folder.Key.Length == 0 ? root : FullPath(folder.Key), stems.Contains);
+            }
+        }
+
+        /// <summary>The line for each chosen kit's instruction file (plan, chapter 18.8).</summary>
+        private void InstructionLines(Settings settings, string requesterKit, string reviewerKit)
+        {
+            var lines = new List<(string File, string Text)>();
+            if (requesterKit == GeneratedFiles.ClaudeCodeKit)
+            {
+                var claude = Path.Combine(root, "CLAUDE.md");
+                var target = File.Exists(claude) &&
+                    File.ReadLines(claude).Any(line => line.Trim() == "@AGENTS.md")
+                        ? "AGENTS.md"
+                        : "CLAUDE.md";
+                lines.Add((target,
+                    $"Before writing to {settings.Reviewer.Name} or watching for {settings.Reviewer.Name}'s letters, " +
+                    "read `AI/Forge.AI.InterCom/requester.md` and follow it; `/forge-intercom.watch` runs the watch."));
+            }
+
+            if (reviewerKit == GeneratedFiles.CodexKit)
+            {
+                lines.Add(("AGENTS.md",
+                    $"Before starting or resuming the review watch for {settings.Requester.Name}'s letters, read " +
+                    "`AI/Forge.AI.InterCom/codex.md` and follow its active-turn workflow."));
+            }
+
+            foreach (var (file, text) in lines)
+            {
+                var path = Path.Combine(root, file);
+                Line(File.Exists(path) && File.ReadAllText(path).Contains(text, StringComparison.Ordinal)
+                    ? $"LINE-PRESENT {file}"
+                    : $"ADD-LINE {file}: {text}");
+            }
+        }
+
+        private string FullPath(string relative) =>
+            Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+    }
+
+    private sealed record SettingsMerge(string? Text, string? Existing, string? How, IReadOnlyList<string> Added);
+
+    private sealed class Counts
+    {
+        public int Written { get; set; }
+
+        public int Updated { get; set; }
+
+        public int Unchanged { get; set; }
+
+        public int Kept { get; set; }
+
+        public int Removed { get; set; }
+    }
+
+    private static string ToolVersion
+    {
+        get
+        {
+            var version = typeof(InitCommand).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+                ?.InformationalVersion ?? "0";
+            var plus = version.IndexOf('+', StringComparison.Ordinal);
+            return plus < 0 ? version : version[..plus];
+        }
+    }
+}

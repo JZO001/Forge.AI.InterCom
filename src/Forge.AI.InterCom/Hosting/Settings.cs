@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Forge.AI.InterCom.Protocol;
 
 namespace Forge.AI.InterCom.Hosting;
@@ -13,7 +14,7 @@ internal sealed record Participant(string Id, string Name);
 /// the file. Every value has a default in code, so an empty file, or none, works. Numbers are read with the invariant
 /// culture: a machine's own culture must not change a deadline.
 /// </summary>
-internal sealed record Settings
+internal sealed partial record Settings
 {
     public const string FileName = "forge-intercom.json";
 
@@ -67,9 +68,15 @@ internal sealed record Settings
     public TimeSpan Stuck => TimeSpan.FromSeconds(StuckSeconds);
 
     /// <summary>Reads the settings file (if any), then the environment, and checks the result.</summary>
-    public static Settings Load(string? file, Func<string, string?> environment)
+    public static Settings Load(string? file, Func<string, string?> environment) =>
+        Load(file is null ? null : File.ReadAllText(file), file ?? FileName, environment);
+
+    /// <summary>The settings from a settings file's text (if any), then the environment, checked; <c>init</c> reads a
+    /// text it has not written yet (plan, chapter 18.5).</summary>
+    public static Settings Load(string? text, string source, Func<string, string?> environment)
     {
-        var settings = file is null ? new Settings() : ReadFile(file);
+        ArgumentNullException.ThrowIfNull(environment);
+        var settings = text is null ? new Settings() : ReadText(text, source);
         settings = settings with
         {
             Requester = new Participant(
@@ -103,6 +110,16 @@ internal sealed record Settings
                 throw InterComException.WrongCall(
                     $"The participant id '{participant.Id}' is not valid: lower-case ASCII letters, digits and " +
                     "hyphens, starting with a letter, at most 32 characters.");
+            }
+        }
+
+        foreach (var participant in new[] { Requester, Reviewer })
+        {
+            if (!ValidName().IsMatch(participant.Name))
+            {
+                throw InterComException.WrongCall(
+                    $"The name '{participant.Name.ReplaceLineEndings(" ")}' is not valid: one line, a letter or a " +
+                    "digit first, then letters, digits, spaces, dots, apostrophes and hyphens, at most 64 characters.");
             }
         }
 
@@ -151,17 +168,17 @@ internal sealed record Settings
         }
     }
 
-    private static Settings ReadFile(string file)
+    private static Settings ReadText(string text, string source)
     {
         SettingsFile? content;
         try
         {
-            content = JsonSerializer.Deserialize<SettingsFile>(File.ReadAllText(file), JsonOptions);
+            content = JsonSerializer.Deserialize<SettingsFile>(text, JsonOptions);
         }
         catch (JsonException exception)
         {
             throw InterComException.WrongCall(
-                $"{file} is not valid JSON, or names a key the tool does not know: {exception.Message}");
+                $"{source} is not valid JSON, or names a key the tool does not know: {exception.Message}");
         }
 
         var defaults = new Settings();
@@ -223,6 +240,11 @@ internal sealed record Settings
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
     };
+
+    /// <summary>A name a template and an output line can carry (the reviewer, letter 97): no line break, no Markdown
+    /// sign.</summary>
+    [GeneratedRegex(@"^[\p{L}\p{N}][\p{L}\p{N} .'\-]{0,63}$", RegexOptions.CultureInvariant)]
+    private static partial Regex ValidName();
 
     private sealed record ParticipantFile(string? Id, string? Name);
 

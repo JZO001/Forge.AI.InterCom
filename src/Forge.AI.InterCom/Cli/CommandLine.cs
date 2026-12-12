@@ -7,10 +7,9 @@ namespace Forge.AI.InterCom.Cli;
 /// </summary>
 internal static class CommandLine
 {
-    private static readonly HashSet<string> Valued = new(StringComparer.Ordinal)
-    {
-        "root", "as", "minutes", "after", "receipt", "progress", "reply",
-    };
+    private static readonly HashSet<string> Valued = new(
+        ["root", "as", "minutes", "after", "receipt", "progress", "reply", .. InitCommand.Valued],
+        StringComparer.Ordinal);
 
     public const string Usage = """
         forge-intercom <command> [--root <folder>] [--as <id>]
@@ -37,6 +36,12 @@ internal static class CommandLine
           inbox [--minutes N] [--replace]
                                       report requests (REQUEST) and send due progress letters, until stopped
           pending                     the open requests, their deadlines and the next progress letters
+
+        Setting a repository up:
+          init [--requester <id>] [--requester-name <name>] [--reviewer <id>] [--reviewer-name <name>]
+               [--requester-kit claude-code|none] [--reviewer-kit codex|none]
+                                      write the settings, the guides and the CLI kits; print each CLI's line
+          init --update               bring the generated files up to date; a file changed by hand is kept
         """;
 
     public static async Task<int> RunAsync(IReadOnlyList<string> args, ToolContext context,
@@ -67,6 +72,7 @@ internal static class CommandLine
                     await RequesterCommands.RunAsync(arguments,
                         Session.Open(context, root, asId, Session.Role.Either), cancellationToken)
                         .ConfigureAwait(false),
+                "init" => await InitCommand.RunAsync(arguments, context, cancellationToken).ConfigureAwait(false),
                 "respond" or "inbox" or "pending" =>
                     await ReviewerCommands.RunAsync(arguments,
                         Session.Open(context, root, asId, Session.Role.Reviewer), cancellationToken)

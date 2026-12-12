@@ -44,6 +44,9 @@ internal static class MailboxLocator
         return null;
     }
 
+    /// <summary>The root of the worktree (or checkout) a folder is in; null outside git.</summary>
+    public static string? WorktreeRoot(string startDirectory) => GitLayout.Find(startDirectory)?.TopLevel;
+
     /// <summary>Resolves the mailbox's path.</summary>
     public static MailboxLocation Resolve(ToolContext context, string? settingsFile, Settings settings)
     {

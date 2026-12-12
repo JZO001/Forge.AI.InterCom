@@ -1,0 +1,507 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json.Nodes;
+using Forge.AI.InterCom.Hosting;
+
+namespace Forge.AI.InterCom.Tests.Cli;
+
+/// <summary>
+/// <c>init</c> and <c>init --update</c> (plan, chapter 18) on a scratch repository built from files: a <c>.git</c>
+/// folder and a solution file, with the mailbox in a scratch folder. No test runs init in a real repository, and none
+/// touches the Documents folder.
+/// </summary>
+public sealed class InitCommandTests : IDisposable
+{
+    private const string Protocol = "AI/Forge.AI.InterCom/protocol.md";
+    private const string Requester = "AI/Forge.AI.InterCom/requester.md";
+    private const string Reviewer = "AI/Forge.AI.InterCom/reviewer.md";
+    private const string Codex = "AI/Forge.AI.InterCom/codex.md";
+    private const string Watch = ".claude/commands/forge-intercom.watch.md";
+    private const string Record = "AI/Forge.AI.InterCom/init.json";
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
+    private static readonly string[] Generated = [Watch, Codex, Protocol, Requester, Reviewer];
+    private readonly TempFolder _temp = new();
+    private readonly string _repo;
+    private readonly string _box;
+    private readonly ToolRunner _tool;
+
+    public InitCommandTests()
+    {
+        _repo = _temp.CreateFolder("Sample");
+        Directory.CreateDirectory(Path.Combine(_repo, ".git"));
+        File.WriteAllText(Path.Combine(_repo, "Sample.slnx"), "<Solution />");
+        _box = _temp.Combine("box");
+        _tool = new ToolRunner(_repo, _temp.CreateFolder("Documents")).With("FORGE_INTERCOM_MAILBOX", _box);
+    }
+
+    public void Dispose() => _temp.Dispose();
+
+    private Task<(int ExitCode, IReadOnlyList<string> Lines)> Init(params string[] arguments) =>
+        _tool.RunArgsAsync(["init", .. arguments]).WaitAsync(Patience);
+
+    private string RepoPath(string relative) =>
+        Path.Combine(_repo, relative.Replace('/', Path.DirectorySeparatorChar));
+
+    private string Read(string relative) => File.ReadAllText(RepoPath(relative));
+
+    private string Readme => Path.Combine(_box, "README.md");
+
+    private static string[] Starting(IReadOnlyList<string> lines, string prefix) =>
+        [.. lines.Where(line => line.StartsWith(prefix, StringComparison.Ordinal))];
+
+    private async Task InitializedAsync(params string[] arguments)
+    {
+        var (code, lines) = await Init(arguments);
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+    }
+
+    [Fact]
+    public async Task FirstInit_ShouldWriteTheSettingsTheGuidesTheKitsTheRecordAndTheReadme()
+    {
+        var (code, lines) = await Init();
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines.ShouldBe(
+        [
+            $"MAILBOX {_box} (FORGE_INTERCOM_MAILBOX)",
+            $"SETTINGS {Path.Combine(_repo, "forge-intercom.json")} written",
+            .. Generated.Select(path => $"WROTE {path}"),
+            $"WROTE {Readme}",
+            "ADD-LINE CLAUDE.md: Before writing to Reviewer or watching for Reviewer's letters, read " +
+            "`AI/Forge.AI.InterCom/requester.md` and follow it; `/forge-intercom.watch` runs the watch.",
+            "ADD-LINE AGENTS.md: Before starting or resuming the review watch for Requester's letters, read " +
+            "`AI/Forge.AI.InterCom/codex.md` and follow its active-turn workflow.",
+            "INIT done: 5 written, 0 updated, 0 unchanged, 0 kept, 0 removed",
+        ]);
+
+        var settings = JsonNode.Parse(Read("forge-intercom.json"))!;
+        settings["requester"]!["id"]!.GetValue<string>().ShouldBe("requester");
+        settings["requester"]!["name"]!.GetValue<string>().ShouldBe("Requester");
+        settings["reviewer"]!["name"]!.GetValue<string>().ShouldBe("Reviewer");
+        settings["mailboxName"]!.GetValue<string>().ShouldBe("Sample");
+        Read("forge-intercom.json").ShouldNotContain("\r");
+
+        var record = JsonNode.Parse(Read(Record))!;
+        record["next"].ShouldBeNull();
+        record["files"]!.AsObject().Select(pair => pair.Key).ShouldBe(Generated.Order(StringComparer.Ordinal));
+        foreach (var path in Generated)
+        {
+            Read(path).ShouldNotContain("{{");
+            record["files"]![path]!.GetValue<string>().ShouldBe(GeneratedFiles.Hash(Read(path)));
+        }
+
+        Read(Protocol).ShouldContain("within 2 minutes");
+        Read(Protocol).ShouldContain("`01_requester_to_reviewer.md`");
+        Read(Watch).ShouldStartWith("---\ndescription: ");
+        File.ReadAllText(Readme).ShouldStartWith(Templates.ReadmeMarker);
+        File.ReadAllText(Readme).ShouldContain("named `Sample`");
+    }
+
+    [Fact]
+    public async Task FirstInit_WithIdsAndNames_ShouldWriteThemIntoTheSettingsAndTheGuides()
+    {
+        var (code, lines) = await Init("--requester", "alpha", "--requester-name", "Alpha One", "--reviewer", "beta");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        var settings = JsonNode.Parse(Read("forge-intercom.json"))!;
+        settings["requester"]!["name"]!.GetValue<string>().ShouldBe("Alpha One");
+        settings["reviewer"]!["name"]!.GetValue<string>().ShouldBe("Beta");
+        Read(Protocol).ShouldContain("`01_alpha_to_beta.md`");
+        Read(Reviewer).ShouldContain("# Beta: reviewing Alpha One's requests");
+        lines.ShouldContain(line => line.StartsWith(
+            "ADD-LINE AGENTS.md: Before starting or resuming the review watch for Alpha One's letters",
+            StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task FirstInit_WithAFileInTheWay_ShouldWriteNothing()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(RepoPath(Requester))!);
+        File.WriteAllText(RepoPath(Requester), "# Ours\n");
+
+        var (code, lines) = await Init();
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.ShouldBe(
+        [
+            $"CONFLICT {Requester}: it is not a file of forge-intercom init",
+            "ERROR init wrote nothing: 1 file(s) in the way are not files of forge-intercom init; move them away and " +
+            "run it again.",
+        ]);
+        File.Exists(RepoPath("forge-intercom.json")).ShouldBeFalse();
+        File.Exists(RepoPath(Record)).ShouldBeFalse();
+        File.Exists(RepoPath(Protocol)).ShouldBeFalse();
+        Directory.Exists(_box).ShouldBeFalse();
+        Read(Requester).ShouldBe("# Ours\n");
+    }
+
+    [Fact]
+    public async Task PlainInit_OnAnInitialisedRepository_ShouldSendToUpdate()
+    {
+        await InitializedAsync();
+
+        var (code, lines) = await Init();
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.Single().ShouldBe($"ERROR {_repo} is initialised already: run init --update.");
+    }
+
+    [Fact]
+    public async Task Update_WithoutARecord_ShouldSendToInit()
+    {
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.Single().ShouldBe($"ERROR {_repo} is not initialised: run init first.");
+    }
+
+    [Fact]
+    public async Task Update_WithNothingChanged_ShouldSayUnchangedEverywhere()
+    {
+        await InitializedAsync();
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done);
+        Starting(lines, "UNCHANGED ").ShouldBe(
+            [.. Generated.Select(path => $"UNCHANGED {path}"), $"UNCHANGED {Readme}"]);
+        lines.ShouldContain($"SETTINGS {Path.Combine(_repo, "forge-intercom.json")} unchanged");
+        lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 5 unchanged, 0 kept, 0 removed");
+    }
+
+    [Fact]
+    public async Task Update_AFileChangedByHand_ShouldBeKept_AndNamedEveryTime()
+    {
+        await InitializedAsync();
+        File.AppendAllText(RepoPath(Requester), "\nOur own rule.\n");
+
+        var first = (await Init("--update")).Lines;
+        var second = (await Init("--update")).Lines;
+
+        const string kept = $"KEPT {Requester}: changed by hand; delete it and run init --update for the new version";
+        first.ShouldContain(kept);
+        second.ShouldContain(kept);
+        Read(Requester).ShouldEndWith("Our own rule.\n");
+    }
+
+    [Fact]
+    public async Task Update_AFileWithCrlfAndABom_ShouldStayUnchanged()
+    {
+        await InitializedAsync();
+        var text = Read(Protocol).ReplaceLineEndings("\r\n");
+        File.WriteAllText(RepoPath(Protocol), text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+        (await Init("--update")).Lines.ShouldContain($"UNCHANGED {Protocol}");
+    }
+
+    [Fact]
+    public async Task Update_ADeletedFile_ShouldBeWrittenAgain()
+    {
+        await InitializedAsync();
+        File.Delete(RepoPath(Codex));
+
+        (await Init("--update")).Lines.ShouldContain($"WROTE {Codex}");
+        File.Exists(RepoPath(Codex)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Update_AfterANameChange_ShouldRenderTheFilesAgain_ButKeepAHandChangedOne()
+    {
+        await InitializedAsync();
+        File.WriteAllText(RepoPath("forge-intercom.json"), Read("forge-intercom.json").Replace(
+            "\"Reviewer\"", "\"Rita\"", StringComparison.Ordinal));
+        File.AppendAllText(RepoPath(Codex), "\nOur own step.\n");
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done);
+        lines.ShouldContain($"UPDATED {Protocol}");
+        lines.ShouldContain($"UPDATED {Watch}");
+        lines.ShouldContain(line => line.StartsWith($"KEPT {Codex}: changed by hand", StringComparison.Ordinal));
+        Read(Protocol).ShouldContain("Rita (the reviewer");
+        lines.ShouldContain($"UPDATED {Readme}");
+    }
+
+    [Fact]
+    public async Task Update_WithAKitSetToNone_ShouldRemoveItsFile_AndOfferNoLineForIt()
+    {
+        await InitializedAsync();
+
+        var (code, lines) = await Init("--update", "--reviewer-kit", "none");
+
+        code.ShouldBe(ExitCodes.Done);
+        lines.ShouldContain($"REMOVED {Codex}");
+        File.Exists(RepoPath(Codex)).ShouldBeFalse();
+        lines.ShouldNotContain(line => line.StartsWith("ADD-LINE AGENTS.md", StringComparison.Ordinal));
+        JsonNode.Parse(Read(Record))!["reviewerKit"]!.GetValue<string>().ShouldBe("none");
+        (await Init("--update")).Lines.ShouldNotContain(line => line.Contains(Codex, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Update_AKitSetToNone_WhoseFileWasChangedByHand_ShouldLeaveItAndForgetIt()
+    {
+        await InitializedAsync();
+        File.AppendAllText(RepoPath(Watch), "\nOur own step.\n");
+
+        var lines = (await Init("--update", "--requester-kit", "none")).Lines;
+
+        lines.ShouldContain($"KEPT {Watch}: no longer generated; changed by hand, so left in place");
+        File.Exists(RepoPath(Watch)).ShouldBeTrue();
+        JsonNode.Parse(Read(Record))!["files"]!.AsObject().ContainsKey(Watch).ShouldBeFalse();
+        (await Init("--update")).Lines.ShouldNotContain(line => line.Contains(Watch, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ARecordNamingAForeignPath_ShouldBeRefused_BeforeAnyWrite()
+    {
+        await InitializedAsync();
+        var record = JsonNode.Parse(Read(Record))!;
+        record["files"]!["../outside.md"] = "sha256:00";
+        File.WriteAllText(RepoPath(Record), record.ToJsonString());
+        File.Delete(RepoPath(Codex));
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.Single().ShouldContain("names '../outside.md', which no kit writes");
+        File.Exists(RepoPath(Codex)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AnInterruptedFirstInit_ShouldBeFinishedByTheNextInit()
+    {
+        // The reviewer, letter 97: the journal (the record's next part) names the run's files, so the next run
+        // recognises what it wrote, and writes the rest.
+        await InitializedAsync();
+        var record = JsonNode.Parse(Read(Record))!;
+        var next = new JsonObject();
+        foreach (var (path, hash) in record["files"]!.AsObject())
+        {
+            next[path] = hash!.GetValue<string>();
+        }
+
+        record["files"] = new JsonObject();
+        record["next"] = next;
+        File.WriteAllText(RepoPath(Record), record.ToJsonString());
+        File.Delete(RepoPath(Reviewer));
+        File.Delete(RepoPath(Watch));
+
+        var (code, lines) = await Init();
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines.ShouldContain($"WROTE {Reviewer}");
+        lines.ShouldContain($"WROTE {Watch}");
+        lines.ShouldContain($"UNCHANGED {Protocol}");
+        JsonNode.Parse(Read(Record))!["next"].ShouldBeNull();
+        JsonNode.Parse(Read(Record))!["files"]!.AsObject().Count.ShouldBe(5);
+    }
+
+    [Fact]
+    public async Task AnInterruptedUpdate_ThatWroteANewKitFile_ShouldKnowItAsItsOwn()
+    {
+        // The kit file was written, the final record was not; since then the names changed, so the file differs from
+        // its new rendering. Only the journal says it is the tool's: without it, it would be a file in the way.
+        await InitializedAsync("--reviewer-kit", "none");
+        var record = JsonNode.Parse(Read(Record))!;
+        await InitializedAsync("--update", "--reviewer-kit", "codex");
+        record["next"] = new JsonObject { [Codex] = GeneratedFiles.Hash(Read(Codex)) };
+        record["reviewerKit"] = "codex";
+        File.WriteAllText(RepoPath(Record), record.ToJsonString());
+        File.WriteAllText(RepoPath("forge-intercom.json"), Read("forge-intercom.json").Replace(
+            "\"Reviewer\"", "\"Rita\"", StringComparison.Ordinal));
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines.ShouldContain($"UPDATED {Codex}");
+        Read(Codex).ShouldContain("# Rita in Codex CLI");
+    }
+
+    [Fact]
+    public async Task AFileChangedBetweenTheDecisionAndTheWrite_ShouldBeKept()
+    {
+        await InitializedAsync();
+        File.WriteAllText(RepoPath("forge-intercom.json"), Read("forge-intercom.json").Replace(
+            "\"Reviewer\"", "\"Rita\"", StringComparison.Ordinal));
+        _tool.BeforeInitChange = path =>
+        {
+            if (path == Requester)
+            {
+                File.AppendAllText(RepoPath(Requester), "\nAn editor's line.\n");
+            }
+        };
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done);
+        lines.ShouldContain($"KEPT {Requester}: changed while init ran; run init --update again");
+        Read(Requester).ShouldEndWith("An editor's line.\n");
+        lines.ShouldContain($"UPDATED {Protocol}");
+    }
+
+    [Fact]
+    public async Task ALinkedFolderOnTheWay_ShouldBeRefused_BeforeAnyWrite()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var elsewhere = _temp.CreateFolder("elsewhere");
+        using (var junction = Process.Start(new ProcessStartInfo("cmd.exe",
+                   $"/c mklink /J \"{Path.Combine(_repo, "AI")}\" \"{elsewhere}\"")
+               {
+                   UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
+               })!)
+        {
+            await junction.WaitForExitAsync().WaitAsync(Patience);
+            junction.ExitCode.ShouldBe(0);
+        }
+
+        var (code, lines) = await Init();
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.Single().ShouldContain("is a link (a junction or a symbolic link)");
+        Directory.EnumerateFileSystemEntries(elsewhere).ShouldBeEmpty();
+        File.Exists(RepoPath("forge-intercom.json")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task TwoInitsAtOnce_ShouldInitialiseOnce()
+    {
+        var first = Task.Run(() => Init());
+        var second = Task.Run(() => Init());
+        var results = await Task.WhenAll(first, second);
+
+        results.Select(result => result.ExitCode).Order().ShouldBe([ExitCodes.Done, ExitCodes.WrongCall]);
+        results.Single(result => result.ExitCode == ExitCodes.WrongCall).Lines.Single()
+            .ShouldBe($"ERROR {_repo} is initialised already: run init --update.");
+        (await Init("--update")).Lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 5 unchanged, 0 kept, 0 removed");
+    }
+
+    [Fact]
+    public async Task AFileThatIsNotUtf8_ShouldBeKept()
+    {
+        await InitializedAsync();
+        File.WriteAllBytes(RepoPath(Requester), [0x23, 0x20, 0xC3, 0x28, 0x0A]);
+
+        (await Init("--update")).Lines.ShouldContain(
+            $"KEPT {Requester}: not valid UTF-8; delete it and run init --update for the new version");
+    }
+
+    [Fact]
+    public async Task Settings_WithComments_AndAKeyMissing_ShouldNotBeRewritten()
+    {
+        const string text = "{\n  // Ours.\n  \"requester\": { \"id\": \"alpha\", \"name\": \"Alpha\" },\n" +
+            "  \"reviewer\": { \"id\": \"beta\", \"name\": \"Beta\" }\n}\n";
+        File.WriteAllText(RepoPath("forge-intercom.json"), text);
+
+        var (code, lines) = await Init();
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.Single().ShouldContain("has comments, which a rewrite would drop: add mailboxName by hand");
+        Read("forge-intercom.json").ShouldBe(text);
+    }
+
+    [Fact]
+    public async Task Settings_Complete_ShouldStayAsTheyAre()
+    {
+        const string text = "{\n  // Ours.\n  \"requester\": { \"id\": \"alpha\", \"name\": \"Alpha\" },\n" +
+            "  \"reviewer\": { \"id\": \"beta\", \"name\": \"Beta\" },\n  \"mailboxName\": \"Other\",\n}\n";
+        File.WriteAllText(RepoPath("forge-intercom.json"), text);
+
+        var (code, lines) = await Init();
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines.ShouldContain($"SETTINGS {Path.Combine(_repo, "forge-intercom.json")} unchanged");
+        Read("forge-intercom.json").ShouldBe(text);
+        File.ReadAllText(Readme).ShouldContain("named `Other`");
+    }
+
+    [Fact]
+    public async Task Settings_AnOptionAgainstTheFile_ShouldBeAWrongCall()
+    {
+        File.WriteAllText(RepoPath("forge-intercom.json"), "{ \"requester\": { \"id\": \"alpha\" } }");
+
+        var (code, lines) = await Init("--requester", "gamma");
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.Single().ShouldContain("says requester.id is 'alpha'. The file decides");
+    }
+
+    [Fact]
+    public async Task Settings_FromTheEnvironment_ShouldNeverBeRenderedOrWritten()
+    {
+        // The reviewer, letter 97: a local trial must not commit its own deadline or role into the guides.
+        _tool.With("FORGE_INTERCOM_REPLY_MINUTES", "5").With("FORGE_INTERCOM_REVIEWER_NAME", "Trial")
+            .With("FORGE_INTERCOM_MAILBOX_ROOT", _temp.Combine("roots"));
+
+        await InitializedAsync();
+
+        Read(Protocol).ShouldContain("due 20 minutes after the receipt");
+        Read(Protocol).ShouldNotContain("Trial");
+        var settings = Read("forge-intercom.json");
+        settings.ShouldNotContain("mailboxRoot");
+        settings.ShouldNotContain("Trial");
+    }
+
+    [Theory]
+    [InlineData("Bad\nName")]
+    [InlineData("Bob `x`")]
+    [InlineData("# Heading")]
+    [InlineData("")]
+    public async Task ANameThatCouldBreakATemplate_ShouldBeRefused(string name)
+    {
+        var (code, lines) = await Init("--reviewer-name", name);
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.Single().ShouldContain("is not valid: one line");
+        File.Exists(RepoPath("forge-intercom.json")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task TheRequestersLine_ShouldGoWhereClaudeCodeReadsIt()
+    {
+        File.WriteAllText(RepoPath("CLAUDE.md"), "# Notes\n\n@AGENTS.md\n");
+
+        var lines = (await Init()).Lines;
+
+        lines.ShouldContain(line => line.StartsWith("ADD-LINE AGENTS.md: Before writing to Reviewer",
+            StringComparison.Ordinal));
+        lines.ShouldNotContain(line => line.StartsWith("ADD-LINE CLAUDE.md", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ALineAlreadyThere_ShouldBeSaidPresent()
+    {
+        var lines = (await Init()).Lines;
+        var line = Starting(lines, "ADD-LINE AGENTS.md: ").Single()["ADD-LINE AGENTS.md: ".Length..];
+        File.WriteAllText(RepoPath("AGENTS.md"), "# Rules\n\n" + line + "\n");
+
+        (await Init("--update")).Lines.ShouldContain("LINE-PRESENT AGENTS.md");
+    }
+
+    [Fact]
+    public async Task TheMailboxReadme_ShouldBeLeftAlone_WhenItIsAPersonsOrAFolder()
+    {
+        Directory.CreateDirectory(_box);
+        File.WriteAllText(Readme, "# Our notes\n");
+
+        (await Init()).Lines.ShouldContain($"KEPT {Readme}: not written by forge-intercom");
+        File.ReadAllText(Readme).ShouldBe("# Our notes\n");
+
+        File.Delete(Readme);
+        Directory.CreateDirectory(Readme);
+        (await Init("--update")).Lines.ShouldContain($"KEPT {Readme}: a folder is in its place");
+    }
+
+    [Fact]
+    public async Task TheMailboxReadme_ShouldBeReplaced_WhileItIsTheTools()
+    {
+        await InitializedAsync();
+        File.AppendAllText(Readme, "A line the tool did not write.\n");
+
+        (await Init("--update")).Lines.ShouldContain($"UPDATED {Readme}");
+        File.ReadAllText(Readme).ShouldNotContain("A line the tool did not write.");
+    }
+}
