@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Forge.AI.InterCom.Protocol;
 
 namespace Forge.AI.InterCom.Hosting;
 
@@ -38,6 +39,9 @@ internal sealed record ProgressNote(int Base, string Text)
 /// </summary>
 internal sealed class ProgressNotes
 {
+    /// <summary>The notes' folder in the reviewer's state folder.</summary>
+    public const string FolderName = "progress";
+
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly string _folder;
@@ -46,11 +50,16 @@ internal sealed class ProgressNotes
     public ProgressNotes(Mailbox mailbox, string reviewerId, TimeSpan stuck)
     {
         ArgumentNullException.ThrowIfNull(mailbox);
-        _folder = Path.Combine(mailbox.ParticipantFolder(reviewerId), "progress");
+        _folder = Path.Combine(mailbox.ParticipantFolder(reviewerId), FolderName);
         _stuck = stuck;
     }
 
     private string PathOf(string request) => Path.Combine(_folder, request);
+
+    /// <summary>Whether a temporary file's stem (<see cref="Temporaries"/>) is a note's: the request's letter name
+    /// and a dot. Such a file is written under the publish lock, so only a holder of the lock removes it.</summary>
+    public static bool IsTemporaryStem(string stem) =>
+        stem.EndsWith('.') && LetterName.Parse(stem[..^1]) is not null;
 
     public bool Exists(string request) => File.Exists(PathOf(request));
 
@@ -90,7 +99,7 @@ internal sealed class ProgressNotes
         ArgumentNullException.ThrowIfNull(note);
         Directory.CreateDirectory(_folder);
         var path = PathOf(request);
-        var temporary = path + $".{Guid.NewGuid():N}.tmp";
+        var temporary = Path.Combine(_folder, Temporaries.Name(request + "."));
         var moved = false;
         try
         {

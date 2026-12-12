@@ -158,6 +158,12 @@ internal sealed class WatcherSlot : IDisposable
 
         try
         {
+            // A killed process's temporary files of the slot (the reviewer, letter 88): an instance file is written
+            // only by the slot's holder, so any of its temporary files is a leftover now; a stop request is written
+            // without the lock, so only an old one's is.
+            Temporaries.RemoveLeftovers(folder, stem => stem == InstanceFile + ".");
+            Temporaries.RemoveLeftovers(folder, stem => stem.StartsWith(StopPrefix, StringComparison.Ordinal), stuck);
+
             // Every request left now names an instance that no longer holds the slot: a replacer killed before it
             // withdrew its own, or one still waiting for a watcher that has gone. Neither can stop anybody. They go
             // before the new id is out (the reviewer, letter 79): a request for the new id, written as soon as a
@@ -255,7 +261,7 @@ internal sealed class WatcherSlot : IDisposable
     private static async Task WriteAtomicallyAsync(string path, string text, TimeSpan stuck,
         CancellationToken cancellationToken)
     {
-        var temporary = path + $".{Guid.NewGuid():N}.tmp";
+        var temporary = Path.Combine(Path.GetDirectoryName(path)!, Temporaries.Name(Path.GetFileName(path) + "."));
         var moved = false;
         try
         {

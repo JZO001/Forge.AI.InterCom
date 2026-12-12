@@ -330,4 +330,44 @@ public sealed class WatcherSlotTests : IDisposable
             }
         }
     }
+
+    [Fact]
+    public async Task AClaim_ShouldRemoveOnlyTheSlotsOwnLeftoverTemporaryFiles()
+    {
+        // The reviewer, letter 88: an instance file is written only by the slot's holder, so the claimer may remove any
+        // of its temporary files; a stop request is written without the lock, so only an old one of its goes. A file of
+        // another program stays, in the folder and below it.
+        KilledWatcherLeftovers();
+        string Leftover(string folder, string name, bool old = true)
+        {
+            Directory.CreateDirectory(folder);
+            var file = Path.Combine(folder, name);
+            File.WriteAllText(file, "x");
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow - (old ? TimeSpan.FromMinutes(5) : TimeSpan.Zero));
+            return file;
+        }
+
+        string Id() => Guid.NewGuid().ToString("N");
+        var freshInstance = Leftover(_folder, $"watch.instance.{Id()}.tmp", old: false);
+        var oldStop = Leftover(_folder, $"watch.stop.{Id()}.{Id()}.{Id()}.tmp");
+        var freshStop = Leftover(_folder, $"watch.stop.{Id()}.{Id()}.{Id()}.tmp", old: false);
+        string[] foreign =
+        [
+            Leftover(_folder, "watch.instance.old.tmp"),
+            Leftover(_folder, "~syncthing~watch.instance.tmp"),
+            Leftover(_folder, $"read.{Id()}.tmp"),
+            Leftover(Path.Combine(_folder, "progress"), $"watch.instance.{Id()}.tmp"),
+        ];
+
+        var (outcome, slot, _) = await Claim(replace: false);
+
+        using (slot)
+        {
+            outcome.ShouldBe(ClaimOutcome.Claimed);
+            File.Exists(freshInstance).ShouldBeFalse();
+            File.Exists(oldStop).ShouldBeFalse();
+            File.Exists(freshStop).ShouldBeTrue("a replacer may be writing it now");
+            foreign.ShouldAllBe(file => File.Exists(file));
+        }
+    }
 }

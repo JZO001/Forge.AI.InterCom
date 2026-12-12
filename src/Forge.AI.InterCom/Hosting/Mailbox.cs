@@ -12,6 +12,9 @@ internal sealed class Mailbox
 {
     public const string StateFolderName = ".intercom";
 
+    private const string ProbeStem = "probe-";
+    private const string PublishStem = "publish-";
+
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly TimeProvider _time;
@@ -44,7 +47,7 @@ internal sealed class Mailbox
         try
         {
             Directory.CreateDirectory(StateFolder);
-            var probe = System.IO.Path.Combine(StateFolder, $"probe-{Guid.NewGuid():N}.tmp");
+            var probe = System.IO.Path.Combine(StateFolder, Temporaries.Name(ProbeStem));
             File.WriteAllText(probe, "probe", Utf8NoBom);
             step = "read";
             _ = File.ReadAllText(probe);
@@ -57,7 +60,9 @@ internal sealed class Mailbox
             throw InterComException.Unusable("MAILBOX-ERROR", $"{Path} {step}: {exception.Message}", exception);
         }
 
-        RemoveLeftovers(holdingPublishLock: false);
+        // A probe is written without a lock: only one older than stuckSeconds, which no live writer's ever is, is a
+        // killed process's.
+        Temporaries.RemoveLeftovers(StateFolder, stem => stem == ProbeStem, _stuck);
     }
 
     /// <summary>The letters in the folder, by number. A file that is not a letter (the README) is left out.</summary>
@@ -128,7 +133,7 @@ internal sealed class Mailbox
     {
         ArgumentNullException.ThrowIfNull(heldLock);
         ArgumentNullException.ThrowIfNull(body);
-        RemoveLeftovers(holdingPublishLock: true);
+        RemoveLockedLeftovers();
         var content = Utf8NoBom.GetBytes("\n\n" + body.TrimStart('\uFEFF'));
         var number = ReadLetters().Select(letter => letter.Name.Number).DefaultIfEmpty(0).Max() + 1;
         for (var attempt = 0; attempt < 100; attempt++, number++)
@@ -149,7 +154,7 @@ internal sealed class Mailbox
             // stamp ends the attempt as a taken number does: nothing is renamed, and its temporary file goes.
             var refused = false;
             var stamped = await PlaceAsync(
-                () => System.IO.Path.Combine(StateFolder, $"publish-{Guid.NewGuid():N}.tmp"),
+                () => System.IO.Path.Combine(StateFolder, Temporaries.Name(PublishStem)),
                 temporary =>
                 {
                     var stamp = WriteStamped(temporary, header, content);
@@ -332,30 +337,17 @@ internal sealed class Mailbox
     }
 
     /// <summary>
-    /// Removes the temporary files a killed process left behind. A publish's own is removed under the publish lock,
-    /// where no other publish can be writing one; the others (a probe, a watcher's instance or stop request) only once
-    /// they are older than <c>stuckSeconds</c>, which no live writer's ever is. A file time decides here, not a
-    /// protocol question.
+    /// Removes what a killed process left of the files written under the publish lock: a publish's temporary file, and
+    /// a progress note's in each participant's progress folder. The caller holds the lock, so no live writer can have
+    /// one, however old it is (the reviewer, letter 88). Only the tool's own names, in the folders it writes them to.
     /// </summary>
-    private void RemoveLeftovers(bool holdingPublishLock)
+    private void RemoveLockedLeftovers()
     {
-        var tooOld = DateTime.UtcNow - _stuck;
-        var candidates = Directory.EnumerateFiles(StateFolder, "*.tmp", SearchOption.AllDirectories);
-        foreach (var file in candidates)
+        Temporaries.RemoveLeftovers(StateFolder, stem => stem == PublishStem);
+        foreach (var participant in Directory.EnumerateDirectories(StateFolder))
         {
-            var publishTemporary = System.IO.Path.GetFileName(file).StartsWith("publish-", StringComparison.Ordinal) &&
-                System.IO.Path.GetDirectoryName(file) == StateFolder;
-            try
-            {
-                if (publishTemporary ? holdingPublishLock : File.GetLastWriteTimeUtc(file) < tooOld)
-                {
-                    File.Delete(file);
-                }
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                // In use or gone: the next look tries again.
-            }
+            Temporaries.RemoveLeftovers(System.IO.Path.Combine(participant, ProgressNotes.FolderName),
+                ProgressNotes.IsTemporaryStem);
         }
     }
 

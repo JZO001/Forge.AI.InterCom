@@ -159,33 +159,53 @@ public sealed class MailboxTests : IDisposable
     }
 
     [Fact]
-    public async Task LeftoverTemporaryFiles_ShouldBeRemovedWhenNoWriterCanOwnThem()
+    public async Task LeftoverTemporaryFiles_ShouldGoOnlyByTheirOwnLock_AndNoForeignOneEver()
     {
+        // The reviewer, letter 88: the mailbox may sit in a synced folder, so only the tool's own names go, in the
+        // folders it writes them to; a file written under the publish lock goes only under it, however old, and a
+        // probe, written without a lock, only once it is older than stuckSeconds.
         var mailbox = new Mailbox(_temp.CreateFolder("box"), TimeProvider.System, TimeSpan.FromSeconds(30));
         mailbox.EnsureUsable();
-        var participant = mailbox.ParticipantFolder("requester");
-        Directory.CreateDirectory(participant);
-        string Leftover(string folder, string name, bool old)
+        var participant = mailbox.ParticipantFolder("reviewer");
+        var progress = Path.Combine(participant, "progress");
+        string Leftover(string folder, string name, bool old = true)
         {
+            Directory.CreateDirectory(folder);
             var file = Path.Combine(folder, name);
             File.WriteAllText(file, "x");
             File.SetLastWriteTimeUtc(file, DateTime.UtcNow - (old ? TimeSpan.FromMinutes(5) : TimeSpan.Zero));
             return file;
         }
 
-        var oldProbe = Leftover(mailbox.StateFolder, "probe-old.tmp", old: true);
-        var freshProbe = Leftover(mailbox.StateFolder, "probe-fresh.tmp", old: false);
-        var oldInstance = Leftover(participant, "watch.instance.old.tmp", old: true);
-        var freshInstance = Leftover(participant, "watch.instance.fresh.tmp", old: false);
-        var freshPublish = Leftover(mailbox.StateFolder, "publish-fresh.tmp", old: false);
+        string Id() => Guid.NewGuid().ToString("N");
+        var oldProbe = Leftover(mailbox.StateFolder, $"probe-{Id()}.tmp");
+        var freshProbe = Leftover(mailbox.StateFolder, $"probe-{Id()}.tmp", old: false);
+        var oldPublish = Leftover(mailbox.StateFolder, $"publish-{Id()}.tmp");
+        var oldNote = Leftover(progress, $"01_requester_to_reviewer.md.{Id()}.tmp");
+        string[] foreign =
+        [
+            Leftover(mailbox.StateFolder, "~syncthing~read.tmp"),
+            Leftover(mailbox.StateFolder, "probe-old.tmp"),
+            Leftover(mailbox.StateFolder, $"publish-{Id()}.tmp.part"),
+            Leftover(participant, "editor.tmp"),
+            Leftover(participant, $"read.{Id()}.tmp"),
+            Leftover(progress, "notes.tmp"),
+            Leftover(progress, $"not-a-letter.{Id()}.tmp"),
+            Leftover(Path.Combine(mailbox.StateFolder, "cache"), $"publish-{Id()}.tmp"),
+            Leftover(Path.Combine(progress, "deeper"), $"01_requester_to_reviewer.md.{Id()}.tmp"),
+        ];
 
-        mailbox.EnsureUsable();
+        // Another command starts while a publisher holds the lock with its note being written.
+        using (await mailbox.LockAsync(CancellationToken.None))
+        {
+            mailbox.EnsureUsable();
+        }
 
         File.Exists(oldProbe).ShouldBeFalse();
-        File.Exists(oldInstance).ShouldBeFalse();
         File.Exists(freshProbe).ShouldBeTrue();
-        File.Exists(freshInstance).ShouldBeTrue();
-        File.Exists(freshPublish).ShouldBeTrue("a publish's own is removed only under the publish lock");
+        File.Exists(oldPublish).ShouldBeTrue("a publish's own goes only under the publish lock");
+        File.Exists(oldNote).ShouldBeTrue("a note's own goes only under the publish lock");
+        foreign.ShouldAllBe(file => File.Exists(file));
 
         using (var held = await mailbox.LockAsync(CancellationToken.None))
         {
@@ -193,8 +213,10 @@ public sealed class MailboxTests : IDisposable
                 CancellationToken.None);
         }
 
-        File.Exists(freshPublish).ShouldBeFalse();
+        File.Exists(oldPublish).ShouldBeFalse();
+        File.Exists(oldNote).ShouldBeFalse();
         File.Exists(freshProbe).ShouldBeTrue();
+        foreign.ShouldAllBe(file => File.Exists(file));
     }
 
     [Fact]
