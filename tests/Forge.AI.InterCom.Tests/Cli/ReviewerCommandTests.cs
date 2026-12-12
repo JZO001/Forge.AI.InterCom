@@ -677,4 +677,109 @@ public sealed class ReviewerCommandTests : IDisposable
         (await run.WaitAsync(Patience)).ShouldBe(ExitCodes.Done);
         output.Lines[^1].ShouldBe("TIMEOUT after 1 min");
     }
+
+    [Fact]
+    public async Task Reply_BeforeTheReceipt_AfterTheWindow_ShouldBeLate()
+    {
+        var request = await SendAsync();
+        _clock.Now = At(3);
+
+        (await ReplyAsync(request)).Lines.Single()
+            .ShouldBe("SENT 02_reviewer_to_requester.md sent=2026-12-12T10:03:00Z (late)");
+        (await _tool.RunAsync($"wait {request}").WaitAsync(Patience)).Lines[^1].ShouldStartWith("NO-RECEIPT ");
+    }
+
+    [Fact]
+    public async Task ANoteWithoutAReceipt_ShouldSendNothing_UntilTheReceiptIsPublished()
+    {
+        // An interruption between the text and the receipt (plan, chapter 17.3).
+        var request = await SendAsync();
+        Directory.CreateDirectory(Path.GetDirectoryName(NotePath(request))!);
+        File.WriteAllText(NotePath(request), "base=0\nRégi szöveg.");
+        _clock.Now = At(19);
+        var (run, output) = StartInbox();
+        await output.WaitForAsync("REQUEST ", Patience);
+        await NoLine(output, "PROGRESS");
+
+        (await ReceiptAsync(request)).Lines[0]
+            .ShouldBe("SENT 02_reviewer_to_requester.md sent=2026-12-12T10:19:00Z (late)");
+
+        File.ReadAllText(NotePath(request)).ShouldBe("base=0\nMég dolgozom rajta.");
+        await Stop(run);
+    }
+
+    [Fact]
+    public async Task Inbox_ARequestPastItsWindowWithoutAReceipt_ShouldHaveNoDeadline()
+    {
+        var request = await SendAsync();
+        _clock.Now = At(3);
+
+        var (run, output) = StartInbox();
+
+        (await output.WaitForAsync("REQUEST ", Patience)).ShouldBe(
+            $"REQUEST {request} no-receipt path={Path.Combine(_box, request)}");
+        await NoLine(output, "OVERDUE");
+        await Stop(run);
+    }
+
+    [Fact]
+    public async Task Inbox_WithAProgressLimitOfZero_ShouldSendNone()
+    {
+        _tool.With("FORGE_INTERCOM_PROGRESS_LIMIT", "0");
+        var request = await SendAsync();
+        (await ReceiptAsync(request)).Lines[1].ShouldEndWith(" progress-left=0");
+        _clock.Now = At(19);
+
+        var (run, output) = StartInbox();
+
+        (await output.WaitForAsync("PROGRESS-SKIPPED ", Patience)).ShouldEndWith(": limit reached");
+        await NoLine(output, "PROGRESS ");
+        await Stop(run);
+    }
+
+    [Fact]
+    public async Task Inbox_AHeldNote_ShouldNotHoldTheRound()
+    {
+        // The reviewer, letter 85: a foreign handle on a file of a due progress letter must not hold back a new
+        // request; the attempt is tried again every round, reported once after stuckSeconds, and the inbox goes on.
+        _tool.With("FORGE_INTERCOM_STUCK_SECONDS", "1");
+        var request = await SendAsync();
+        await ReceiptAsync(request);
+        _clock.Now = At(19);
+        (Task<int> Run, SynchronizedLines Output) inbox;
+        using (new FileStream(NotePath(request), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            inbox = StartInbox();
+            await inbox.Output.WaitForAsync($"REQUEST {request} ", Patience);
+            var second = await SendAsync();
+            await inbox.Output.WaitForAsync($"REQUEST {second} ", TimeSpan.FromSeconds(5));
+            (await inbox.Output.WaitForAsync("PROGRESS-SKIPPED ", Patience)).ShouldStartWith(
+                $"PROGRESS-SKIPPED {request} due=2026-12-12T10:19:00Z: blocked: ");
+            inbox.Run.IsCompleted.ShouldBeFalse();
+        }
+
+        (await inbox.Output.WaitForAsync("PROGRESS ", Patience)).ShouldStartWith(
+            $"PROGRESS 04_reviewer_to_requester.md for {request} ");
+        await Stop(inbox.Run);
+    }
+
+    [Fact]
+    public async Task Inbox_AnUnreadableOwnReplyAfterTheDeadline_ShouldNotSayOverdue()
+    {
+        // The reviewer may have answered: OVERDUE would claim there is no reply.
+        var request = await SendAsync();
+        await ReceiptAsync(request);
+        var reply = Path.Combine(_box, FromReviewer(3, LetterHeader.ForReply(Request(1, T0).Name, At(10))));
+        _clock.Now = At(20.5);
+        (Task<int> Run, SynchronizedLines Output) inbox;
+        using (new FileStream(reply, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            inbox = StartInbox();
+            await inbox.Output.WaitForAsync("WATCHING ", Patience);
+            await NoLine(inbox.Output, "OVERDUE");
+        }
+
+        await NoLine(inbox.Output, "OVERDUE");
+        await Stop(inbox.Run);
+    }
 }

@@ -164,7 +164,7 @@ writes a draft and sends it:
 
 ```text
 > dotnet forge-intercom send draft.md
-SENT 01_requester_to_reviewer.md sent=2026-12-12T21:22:26Z
+SENT 01_requester_to_reviewer.md sent=2026-12-12T21:29:56Z
 ```
 
 The reviewer's `inbox` reports the request. The reviewing model reads it, and acknowledges it with a receipt and the
@@ -173,12 +173,12 @@ text of its progress letters:
 ```text
 > dotnet forge-intercom inbox
 MAILBOX C:\Users\you\Documents\Forge.AI.InterCom\MyApp (solution file)
-WATCHING C:\Users\you\Documents\Forge.AI.InterCom\MyApp until stopped as reviewer, instance b211bc37397146f286e39708dfcae075
-REQUEST 01_requester_to_reviewer.md awaiting-receipt deadline=2026-12-12T21:24:26Z path=C:\Users\you\Documents\Forge.AI.InterCom\MyApp\01_requester_to_reviewer.md
+WATCHING C:\Users\you\Documents\Forge.AI.InterCom\MyApp until stopped as reviewer, instance ed1024ec6bb942399c06eece5ec12f6f
+REQUEST 01_requester_to_reviewer.md awaiting-receipt deadline=2026-12-12T21:31:56Z path=C:\Users\you\Documents\Forge.AI.InterCom\MyApp\01_requester_to_reviewer.md
 
 > dotnet forge-intercom respond 01_requester_to_reviewer.md --receipt "Received; reviewing it now." --progress "Still reviewing; the answer follows."
-SENT 02_reviewer_to_requester.md sent=2026-12-12T21:22:28Z
-OPEN 01_requester_to_reviewer.md acknowledged deadline=2026-12-12T21:42:28Z next-progress=2026-12-12T21:41:26Z progress-left=3
+SENT 02_reviewer_to_requester.md sent=2026-12-12T21:30:00Z
+OPEN 01_requester_to_reviewer.md acknowledged deadline=2026-12-12T21:50:00Z next-progress=2026-12-12T21:48:56Z progress-left=3
 ```
 
 If the review takes longer, the `inbox` sends a progress letter with that text a minute before the reviewer's
@@ -186,7 +186,7 @@ deadline, and the requester's deadline moves 20 minutes further. The answer is a
 
 ```text
 > dotnet forge-intercom respond 01_requester_to_reviewer.md --reply answer.md
-SENT 03_reviewer_to_requester.md sent=2026-12-12T21:22:28Z
+SENT 03_reviewer_to_requester.md sent=2026-12-12T21:30:00Z
 ```
 
 On the requester's side, `wait` follows the request to its end (`send draft.md --wait` does both in one call):
@@ -194,7 +194,7 @@ On the requester's side, `wait` follows the request to its end (`send draft.md -
 ```text
 > dotnet forge-intercom wait 01_requester_to_reviewer.md
 WAITING 01_requester_to_reviewer.md
-RECEIPT 02_reviewer_to_requester.md sent=2026-12-12T21:22:28Z
+RECEIPT 02_reviewer_to_requester.md sent=2026-12-12T21:30:00Z
 REPLY 03_reviewer_to_requester.md
 ```
 
@@ -204,7 +204,7 @@ as unread until `read` marks it:
 ```text
 > dotnet forge-intercom watch --once
 MAILBOX C:\Users\you\Documents\Forge.AI.InterCom\MyApp (solution file)
-WATCHING C:\Users\you\Documents\Forge.AI.InterCom\MyApp until 2026-12-12T21:52:51Z as requester, instance e75f06f1709f43eaaf00e70ca80ebcd5
+WATCHING C:\Users\you\Documents\Forge.AI.InterCom\MyApp until 2026-12-12T22:00:00Z as requester, instance 8f7be27aa386438da44cff2bd5ab8abf
 NEW 03_reviewer_to_requester.md: The retry plan can go
 
 > dotnet forge-intercom read 03_reviewer_to_requester.md

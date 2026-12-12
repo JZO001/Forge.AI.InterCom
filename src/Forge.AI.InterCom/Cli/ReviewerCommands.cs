@@ -444,7 +444,13 @@ internal static class ReviewerCommands
 
             if (state.IsExpired(now))
             {
-                ReportOverdue(session, state, memory);
+                // Not while an own letter after the request cannot be read: it may be the reply, and OVERDUE says
+                // that there is none.
+                if (session.OwnUnreadableAfter(letters, request) is null)
+                {
+                    ReportOverdue(session, state, memory);
+                }
+
                 continue;
             }
 
@@ -508,25 +514,27 @@ internal static class ReviewerCommands
                     return;
                 }
 
-                var note = await notes.ReadAsync(request.FileName, cancellationToken).ConfigureAwait(false);
-                if (note is null)
-                {
-                    Skip(session, request, dueNow, "no progress text", memory);
-                    return;
-                }
-
-                if (note.Left(state.Progress.Count, session.Settings.ProgressLimit) <= 0)
-                {
-                    Skip(session, request, dueNow, "limit reached", memory);
-                    return;
-                }
-
                 // The guard on every attempt: a progress letter stamped after the deadline in force before it would
                 // extend nothing, so it must not appear (plan, chapter 17.4). A stamp at the deadline is in time.
                 var deadline = state.Deadline;
                 var number = state.Progress.Count + 1;
                 try
                 {
+                    // One look at the note: a foreign handle on it must not hold the publish lock and the round.
+                    var note = await notes.ReadAsync(request.FileName, TimeSpan.Zero, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (note is null)
+                    {
+                        Skip(session, request, dueNow, "no progress text", memory);
+                        return;
+                    }
+
+                    if (note.Left(state.Progress.Count, session.Settings.ProgressLimit) <= 0)
+                    {
+                        Skip(session, request, dueNow, "limit reached", memory);
+                        return;
+                    }
+
                     var letter = await session.Mailbox.PublishAsync(heldLock, session.Me.Id, session.Other.Id,
                         sent => LetterHeader.ForProgress(request.Name, number, sent), note.Text,
                         stamp => stamp.Sent <= deadline, TimeSpan.Zero, cancellationToken).ConfigureAwait(false);

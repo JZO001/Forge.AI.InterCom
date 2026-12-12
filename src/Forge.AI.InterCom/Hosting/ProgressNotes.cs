@@ -56,7 +56,12 @@ internal sealed class ProgressNotes
 
     /// <summary>The request's note, null when there is none. A foreign handle is waited for, at most
     /// <c>stuckSeconds</c>.</summary>
-    public async Task<ProgressNote?> ReadAsync(string request, CancellationToken cancellationToken)
+    public Task<ProgressNote?> ReadAsync(string request, CancellationToken cancellationToken) =>
+        ReadAsync(request, _stuck, cancellationToken);
+
+    /// <summary>The request's note, a foreign handle waited for at most <paramref name="stuck"/>: zero for the
+    /// inbox, which tries again in its next round instead of holding the publish lock (plan, chapter 17.4).</summary>
+    public async Task<ProgressNote?> ReadAsync(string request, TimeSpan stuck, CancellationToken cancellationToken)
     {
         string? content = null;
         var path = PathOf(request);
@@ -73,7 +78,7 @@ internal sealed class ProgressNotes
             {
                 content = null;
             }
-        }, _stuck, $"{path} could not be read", cancellationToken).ConfigureAwait(false);
+        }, stuck, $"{path} could not be read", cancellationToken).ConfigureAwait(false);
         return content is null ? null : ProgressNote.Parse(content);
     }
 
