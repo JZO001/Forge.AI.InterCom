@@ -100,7 +100,9 @@ This tool is one C# implementation of the protocol for both sides, with these ho
 | An absent reviewer | The reviewer must acknowledge a request within 2 minutes (`receiptSeconds`); without that, `wait` ends with `NO-RECEIPT` at once instead of waiting 20 minutes. |
 | A reviewer that needs longer | Every progress letter moves the reply deadline 20 minutes (`replyMinutes`) further. The reviewer's `inbox` sends them on its own, from the text the model registered with its receipt, a minute before the deadline, and never after it. |
 | A reviewer process left running | The `inbox` sends at most `progressLimit` (3) progress letters per request on its own; the model renews the budget with `respond --renew`. It never writes a receipt or a reply: those are the model's. |
-| A new request behind a slow one | The `inbox` reports new requests first in every round, and tries a blocked progress letter again in the next one, so a new request's two minutes are not spent waiting. |
+| A new request behind a slow one | The `inbox` reports new requests first in every round, then tries the publish lock once, for a moment, and works under it for about as long; what is blocked or does not fit goes in a later round, in turn. So a new request's two minutes are not spent waiting. |
+| A clock correction | Every wait is measured on the monotonic clock, so a jump of the system's clock neither ends one early nor stretches it; only the protocol's own times (the stamps, the deadlines) are UTC wall times. |
+| A synced mailbox | Only the tool's own temporary files, by their exact names (`<stem><32 hex digits>.tmp`), in the folders it writes them to, are ever removed as leftovers; a sync client's or an editor's are left alone. |
 | Endless waits | Every loop ends by its deadline, by `stuckSeconds` or by cancellation; `watch` ends with `TIMEOUT`, and a wait whose next decision is more than 7 days away is an error. |
 | Two watchers | One watcher per role, held by an exclusive lock file that the operating system releases when the process dies. `--replace` asks the running one by its instance id to go; no process is ever stopped by its id. |
 | A deadline at the boundary | A letter published at the deadline itself is in time; a negative decision waits until the deadline has passed, and reads the mailbox again under the lock first. |
@@ -448,13 +450,15 @@ The reviewer's watcher. It runs until it is stopped or replaced; `--minutes N` g
 - `PROGRESS <letter> for <request> until <time>`: it sent a progress letter; `until` is the requester's new deadline.
 - `PROGRESS-SKIPPED <request> due=<time>: <reason>`: a progress letter was due and did not go: `no progress text`,
   `limit reached`, or `blocked: …` when a foreign handle held it up for `stuckSeconds` (it keeps trying).
-- `OVERDUE <request> deadline=<time>`: the live deadline passed without a reply. It does not say what the requester
-  decided: after a late receipt its `wait` may have said `NO-RECEIPT`.
+- `OVERDUE <request> deadline=<time>`: the live deadline passed without a reply, as a look under the publish lock
+  shows (a reply being renamed in at that moment is waited for). It does not say what the requester decided: after a
+  late receipt its `wait` may have said `NO-RECEIPT`.
 - `NEW <letter> path=<full path>`: an unmarked letter of the requester's, until `read --as <reviewer id>` marks it.
 - `UNREADABLE <letter>: …`, and the slot's lines as `watch` writes them: `RUNNING`, `BUSY`, `REPLACED`, `TIMEOUT`.
 
 A due point missed while no inbox ran is caught up at the start, if the live deadline is still open. A round reports
-first and publishes after, with the publish lock tried for a moment only.
+first; then it tries the publish lock once, for a moment, and under it decides every `OVERDUE` and sends the due
+progress letters, in turn, for about as long. A taken lock leaves them all to the next round.
 
 #### `pending`
 
