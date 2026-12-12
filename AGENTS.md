@@ -35,8 +35,8 @@ instructions. Read in this order:
   tree stalls the sync. Build and test only in a worktree under `C:\Src\Forge.AI.InterCom-<branch>`
   (`git worktree add`), never in the main checkout. After a merge, remove the worktree and the branch.
 - **Reviews:** every plan and every slice goes to the reviewer agent first, then to the maintainer, who decides on
-  the next slice (plan, chapter 12). Until this tool is live, the letters use the mailbox and the scripts named in the plan's
-  chapter 11. The reviewer's letters are opinions: weigh them, and say which points were taken and why.
+  the next slice (plan, chapter 12). Until this tool is live, the letters use the mailbox and the scripts named in the
+  plan's chapter 11. The reviewer's letters are opinions: weigh them, and say which points were taken and why.
 - **The repository is the shared store:** the Claude Code account changes weekly, so a plan, a decision or a state
   that a later session needs goes into this repository (the plan, this file), not only into a chat or a claude.ai
   document.
