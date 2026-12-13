@@ -1,7 +1,13 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace Forge.AI.InterCom.Hosting;
 
 /// <summary>A failure the tool reports in one line and an exit code, instead of a stack trace.</summary>
-public sealed class InterComException : Exception
+[SuppressMessage("Critical Code Smell", "S3871:Exception types should be \"public\"",
+    Justification = "The tool is an executable that no assembly references: the exception never leaves the " +
+        "process, where Program turns it into a line and an exit code. Public, it would be the only public type " +
+        "(the maintainer accepted this suppression, 2026-12-13).")]
+internal sealed class InterComException : Exception
 {
     private const string ErrorPrefix = "ERROR";
 
