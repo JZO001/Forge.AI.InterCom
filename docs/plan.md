@@ -1400,7 +1400,9 @@ other line of the tool escapes a path, and a folder name with a line break is no
 Her answers: the list of swallowed exceptions is right, the missing one was the name's decoding, handled in the
 reader; the README's `--tool-manifest` command is right (she ran it from a local feed on SDK 11.0.101, isolated); with
 `--version` the root manifest's version can be kept, and the README now says so; nothing else blocks the release. The
-README also says that a manifest `dotnet` stops on itself gets no `MANIFEST-HIDDEN` line.
+README also names the cases that give no `MANIFEST-HIDDEN` line (invalid JSON, a missing `isRoot`, an entry without
+`version` or `commands`), with `dotnet tool list --local` for the SDK's error; her wording, letter 69, which closed
+both required points.
 
 Checked: 464 tests on net8.0 and net10.0 (25 new); eight mutants of the reader caught (no catch for the name's
 decoding, a `tools` of another shape read as listing nothing, the entries not checked, the names after the tool's own

@@ -160,9 +160,9 @@ search boundary (`dotnet tool install Forge.AI.InterCom --tool-manifest .config/
 and the root manifest's version to keep the two the same; without it the latest stable version is installed), or set
 `"isRoot": false` there, after which `dotnet` reads the root manifest too, and the folders above it while no manifest
 it reads says `"isRoot": true`. From another checkout of the repository (a worktree), `status` and `init` name the case
-with a `MANIFEST-HIDDEN` line; in the checkout itself the tool does not start. A manifest that `dotnet` stops on
-itself (invalid JSON, a missing `isRoot`, an entry without `version` or `commands`) gets no such line: `dotnet` names
-it.
+with a `MANIFEST-HIDDEN` line; in the checkout itself the tool does not start. Invalid JSON, a missing `isRoot`, or a
+tool entry without `version` or `commands` gives no `MANIFEST-HIDDEN` line: `dotnet tool list --local` in that checkout
+shows the SDK's error.
 
 **From a folder:** a build of your own, or a version that is not on nuget.org, installs from the folder that holds its
 package, and restores from it in a new clone or worktree:
