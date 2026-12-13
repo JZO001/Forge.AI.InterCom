@@ -985,7 +985,7 @@ Her suggestion, taken: the letter asks the reviewer to answer in the mailbox, so
 
 ## 22. The first letter of a session waits for the person's word (plan, 2026-12-13)
 
-*Status: plan, for the reviewer's review. Zoltán decided the rule on 2026-12-13 for the code-review repository ("Fable, ha Aurora nem fut" ("Fable, if Aurora is not running")), and asked for it in the package, so that every repository that uses the tool works so without a separate request ("Én azt akartam, hogy a többi solution, ami érintett, szintén így működjön, külön kérés nélkül" ("I wanted the other affected solutions to work the same way, without a separate request")). Release: 0.1.1.*
+*Status: plan; reviewed (letters 19–21, 22.9), the start script (22.10) for the reviewer's review. Zoltán decided the rule on 2026-12-13 for the code-review repository ("Fable, ha Aurora nem fut" ("Fable, if Aurora is not running")), and asked for it in the package, so that every repository that uses the tool works so without a separate request ("Én azt akartam, hogy a többi solution, ami érintett, szintén így működjön, külön kérés nélkül" ("I wanted the other affected solutions to work the same way, without a separate request")). He also asked for the reviewer's start script in the package (22.10). Release: 0.1.1.*
 
 ### 22.1 Why
 
@@ -995,74 +995,108 @@ Her suggestion, taken: the letter asks the reviewer to answer in the mailbox, so
 
 ### 22.2 The rule (the requester's guide)
 
-- **A session's first letter waits for the word.** In a new session, or after a restart of the CLI or the machine, the requester writes to the reviewer only after the person has said that the reviewer runs, or has asked it to write to the reviewer. A receipt, a progress letter or an answer of the reviewer's published during this session (for example a `LATE-RECEIPT` for an earlier request) proves it as well. If the requester is not sure that the word was given in this session (after a compaction, say), it has not been.
-- **Until then, no letter.** Each request goes without one: with a fallback reviewer set, straight to it (chapter 20's section, which gets this case as a third trigger), and the requester tells the person that the answer is the fallback's because the reviewer was not asked; without one, as after `NO-RECEIPT` (a plan goes on as it stands; a finished change goes to the person's review), and the requester tells the person that the reviewer was not asked.
-- **The word holds for the session,** until a later request ends with `NO-RECEIPT` (the reviewer is not there after all), `status` says `QUIET` (as today), or the person says the reviewer has stopped. Then the gate is closed again. `NO-REPLY` does not close it: the reviewer acknowledged, it is there.
-- **The reviewer's inbox, as `status` shows it (22.3):**
+**The gate.** In a new session, or after a restart of the CLI or the machine, the gate is closed: the requester writes no letter to the reviewer. If it is not sure whether the gate opened in this session (after a compaction, say), it is closed.
 
-| The person's word | `INBOX` | What the requester does |
+**What opens it** (only a person's or a model's act, never a process's; the reviewer, letter 21):
+- the person's word: the reviewer runs, or "write to it";
+- a receipt or a final reply of the reviewer's, published in this session after the gate last closed (for example a `LATE-RECEIPT`, then the reply, for an earlier request).
+
+**A progress letter does not open it:** the reviewer's `inbox` writes one on its own for a request already acknowledged, also after its CLI's turn has ended.
+
+**What closes it, and what may open it again** (in this order of strength):
+
+| Event | The gate | Opened again by |
 | --- | --- | --- |
-| given | `running …` | writes |
-| given | `none` | writes nothing; tells the person that the reviewer's inbox does not run on this machine (the CLI may be started without the watch), and sends the request as without the word |
-| not given | `running …` | writes nothing: a running inbox alone is not the word, because an inbox can outlive its turn, with nobody reading its output; it may ask the person |
-| not given | `none` | writes nothing; sends the request as without the word |
+| the person says the reviewer has stopped | closed | only a new word of the person's |
+| `status` says `QUIET` | closed | as the guide says today: an answer of the reviewer's, or the person's word that it is back; `status` read again before the next letter |
+| a request ends with `NO-RECEIPT` | closed | a new receipt or final reply of the reviewer's, or the person's word |
+| `NO-REPLY` | stays open | (the reviewer acknowledged: it is there) |
 
-- **"Write only when you expect an answer"** stays; "then at any time, on any topic" becomes "once the word is given, at any time, on any topic".
-- **The requester's side only,** as chapter 20's rule: `reviewer.md`, `codex.md`, the protocol and the reviewer's commands do not change.
+**`status`'s `INBOX` line, right before each letter** (22.3): with the gate open, `INBOX none` stops that letter (not the gate): the requester tells the person that the reviewer's inbox does not run on this machine (the CLI may be started without the watch), and the request goes as with the gate closed. With the gate closed, `INBOX running …` opens nothing: an inbox can outlive its turn, with nobody reading its output; the requester may ask the person.
+
+**With the gate closed, no letter:** with a fallback reviewer set, each request goes straight to it (chapter 20's section, with this case as its third trigger), and the requester tells the person that the answer is the fallback's because the reviewer was not asked; without one, as after `NO-RECEIPT` (a plan goes on as it stands; a finished change goes to the person's review), and the requester tells the person that the reviewer was not asked.
+
+"Write only when you expect an answer" stays; "then at any time, on any topic" becomes "with the gate open, at any time, on any topic". The requester's side only, as chapter 20's rule: `reviewer.md`, `codex.md`, the protocol and the reviewer's commands do not change.
 
 ### 22.3 What the tool does: `status` shows the reviewer's inbox
 
 `status` gets one line after `WATCH`, for the reviewer's slot (`.intercom/<reviewer id>/watch.lock`), in the words the reviewer's `pending` already uses for the same slot:
 
-- `INBOX none`: the lock is not held;
+- `INBOX none`: the lock file is not there, or it could be opened;
 - `INBOX running pid=… instance=… since=…`: the lock is held and `watch.instance` is readable;
-- `INBOX running instance=unknown`: the lock is held, but `watch.instance` is missing or cannot be parsed (the moment a new inbox starts, or a damaged file). Today `WatcherSlot.Running` returns null here, and `status` would print `none`, which is false: the lock is the proof, the instance file only a description. `WatcherSlot` gets a probe that keeps the two apart; the `WATCH` line and `pending`'s `INBOX` line get the same third form (question 22.8, 2).
+- `INBOX running instance=unknown`: the lock is held, but `watch.instance` is missing or cannot be parsed (the moment a new inbox starts, or a damaged file). Today `WatcherSlot.Running` returns null here, and `status` would print `none`, which is false: the lock is the proof, the instance file only a description. `WatcherSlot` gets a probe that keeps the two apart, and the `WATCH` line and `pending`'s `INBOX` line get the same third form (the reviewer, letter 21: in this slice, in all three places).
 
-What the line means, and what it does not:
+What the line means, and what it does not (the reviewer, letter 21):
 
-- **`none` is certain on this machine:** the operating system releases the lock when the process dies. File locks do not travel through a sync client, so for a mailbox shared between two machines the line sees only this machine's processes; the README says so (the tool is documented for a local mailbox).
-- **`running` does not say that a model reads the output:** an inbox can outlive its CLI's turn. That is why the person's word stays the gate, and the line only blocks (22.2, the table).
-- **The probe opens nothing for writing and creates no folder:** `ParticipantFolder` only combines paths, and `FileLock.IsHeld` opens an existing file for reading with full sharing; a reviewer folder that is not there means `none`. A test checks that the folder is not created.
-- **No other change:** no new command, no change to `send`, `wait`, the exit codes or the protocol state. `send` does not refuse without an inbox (question 22.8, 4).
+- **It is a snapshot of one local probe** at the moment of `status`, which the requester runs right before a letter. "Held" means that the lock file could not be opened for reading with full sharing (`FileLock.IsHeld`): a watcher's exclusive handle, or another I/O error on that file; the probe cannot tell the two apart, and the README says so. `none` means the file is absent or opened cleanly at that moment; the operating system releases a dead watcher's lock, so a watcher that died is `none`.
+- **Only this machine:** file locks do not travel through a sync client, so for a mailbox shared between machines the line sees only this machine's processes (the tool is documented for a local mailbox).
+- **`running` does not say that a model reads the output:** an inbox can outlive its CLI's turn. That is why only a person's or a model's act opens the gate (22.2), and the line only stops a letter.
+- **The probe writes nothing and creates no folder:** `ParticipantFolder` only combines paths, and `FileLock.IsHeld` opens an existing file for reading with full sharing; a reviewer folder that is not there means `none`. A test checks that the folder is not created.
+- **No other change:** no new command, no change to `send` (it does not refuse without an inbox: the lock is a local snapshot, and the gate lives in the requester's session; the reviewer, letter 21), `wait`, the exit codes or the protocol state. `pending` shows no requester `WATCH` (the reviewer's work does not depend on it).
 
 ### 22.4 The templates
 
 `requester.md`, in both branches (with and without the fallback):
 
-- "Before writing" starts with the gate (22.2): the word, what proves it, what closes it, and the table; then `status` with the `INBOX` line, the `UNREAD` and `QUIET` lines as today.
-- Without the fallback: until the word, go on as after `NO-RECEIPT`, and tell the person that the reviewer was not asked.
-- With the fallback: the section "If {{reviewer.name}} does not answer" gets the third trigger ("before the person's word, see above"); the section's title becomes "If {{reviewer.name}} is not asked, or does not answer".
+- "Before writing" starts with the gate (22.2): what opens it, what does not, the table of what closes it, and the `INBOX` line before each letter; then `status`'s `UNREAD` and `QUIET` lines as today.
+- Without the fallback: with the gate closed, go on as after `NO-RECEIPT`, and tell the person that the reviewer was not asked.
+- With the fallback: the section "If {{reviewer.name}} does not answer" gets the third trigger ("with the gate closed, see above"); its title becomes "If {{reviewer.name}} is not asked, or does not answer".
 
 The `claude-code` kit, `codex.md`, `reviewer.md`, `protocol.md` and the mailbox's `README.md` do not change.
 
 ### 22.5 The README
 
-- "After a restart", step 3: the requester writes only after the person says the reviewer runs (its guide's rule); `status`'s `INBOX` line shows whether the reviewer's inbox runs on this machine, and why `running` alone is not enough.
+- "After a restart": step 1 names the start script (22.10); step 3 says that the requester writes only with the gate open, with the same opening signals as the guide (the person's word, a fresh receipt or final reply; not a progress letter), and what `INBOX` shows and does not show.
 - The `status` section and the output table: the `INBOX` line, and the `instance=unknown` form of `WATCH`, `INBOX` and `pending`'s `INBOX`.
-- The requester's part: the first letter of a session waits for the person's word.
+- The requester's part: the gate. The reviewer's part: the start script.
 - "What it does not do": the tool cannot tell whether a model reads the reviewer's inbox, and sees no process on another machine.
 
 `AGENTS.md` does not change.
 
 ### 22.6 Tests
 
-- `status`: `INBOX none` without the reviewer's slot; `INBOX running pid=… instance=…` while the reviewer's slot is claimed (`WatcherSlot.ClaimAsync` on the reviewer's folder); `none` again after the slot is released with its instance file left behind; `running instance=unknown` while the lock is held and `watch.instance` is missing; the reviewer's folder absent: `none`, and the folder is not created; the line comes right after `WATCH`.
+- `status`: `INBOX none` without the reviewer's slot; `INBOX running pid=… instance=…` while the reviewer's slot is claimed (`WatcherSlot.ClaimAsync` on the reviewer's folder); `none` again after the slot is released with its instance file left behind; `running instance=unknown` while the lock is held and `watch.instance` is missing, and again when it is damaged (the reviewer, letter 21); the reviewer's folder absent: `none`, and the folder is not created; the line comes right after `WATCH`.
 - `WATCH` and `pending`'s `INBOX`: the `instance=unknown` form.
-- `init`: `requester.md` with and without the fallback carries the gate. **`TestData/requester.without-fallback.md` is regenerated on purpose:** the byte-for-byte guard of chapter 20 pinned the guide without the fallback to 0.1.0's text, which now changes too; the guard then pins the new text, and the set-then-removed test (20.6) stays. `reviewer.md`, `codex.md`, `protocol.md`, the kit and the mailbox's `README.md` are byte for byte what 0.1.0 wrote.
+- `init`: `requester.md` with and without the fallback carries the gate. **`TestData/requester.without-fallback.md` is regenerated on purpose:** the byte-for-byte guard of chapter 20 pinned the guide without the fallback to 0.1.0's text, which now changes too; the guard then pins the new text, and the set-then-removed test (20.6) stays. `reviewer.md`, `codex.md`, `protocol.md`, the `claude-code` kit and the mailbox's `README.md` are byte for byte what 0.1.0 wrote.
+- `init` and the start script: 22.10.
 - `TemplatesTests`: the guide names `INBOX`, a prefix the sources write.
-- Mutants: `status` probing its own folder for the `INBOX` line; the held lock without an instance file printed as `none`; the gate left out of the branch without the fallback.
+- Mutants: `status` probing its own folder for the `INBOX` line; the held lock without an instance file printed as `none`; the gate left out of the branch without the fallback; a progress letter named as an opening signal.
 - **A run of the built tool as real processes** (the convention for a change to the watcher), with `FORGE_INTERCOM_MAILBOX` at a temporary folder: the reviewer's `inbox` in one process, the requester's `status` in another (`INBOX running`); after the inbox ends, `INBOX none`.
 - `dotnet test Forge.AI.InterCom.slnx` on both targets after a clean build; `pwsh tools/pack.ps1 -Suffix local.<n>` into a temporary folder.
 
 ### 22.7 Version and roll-out
 
-- `VersionPrefix` 0.1.1, `PackageReleaseNotes`: "The requester's first letter in a session waits for the person's word; status shows the reviewer's inbox." The release as in `AGENTS.md` (merge, a detached worktree, `tools/pack.ps1`); the maintainer publishes it.
-- **After the publication, in each repository that uses the tool,** as a step of its own: the manifest's version, `dotnet tool restore`, `init --update` (`UPDATED AI/Forge.AI.InterCom/requester.md`, nothing else). A repository whose own instruction files say "at any time" without the gate gets a sentence pointing to the guide's rule; where that sentence is a person's dated decision, the person words it. The code-review repository and the design repository first; the two product repositories with their own steps.
+- `VersionPrefix` 0.1.1, `PackageReleaseNotes`: the gate in the requester's guide; `status`'s new `INBOX` line; the `instance=unknown` form of `WATCH` and `INBOX`; the reviewer's start script from `init` (the reviewer, letter 21: the new line and the new form named). The release as in `AGENTS.md`; the maintainer publishes it.
+- **After the publication, in each repository that uses the tool,** as a step of its own: the manifest's version, `dotnet tool restore`, `init --update` (`UPDATED AI/Forge.AI.InterCom/requester.md`, `WROTE start_codex_intercom.bat` with the `codex` kit). A hand-made copy of the start script at that path stops `init` (`CONFLICT`, case 9 of 18.6) unless its text is the rendering: it is removed first. A repository whose own instruction files say "at any time" without the gate gets a sentence pointing to the guide's rule; where that sentence is a person's dated decision, the person words it. The code-review repository and the design repository first; the two product repositories with their own steps.
 
-### 22.8 Questions for the reviewer
+### 22.8 Questions for the reviewer (letter 19)
 
-1. The gate's proof (22.2): the person's word, or a receipt, progress letter or answer published in this session. Anything to add or remove? Does a closed gate after `NO-RECEIPT` hold up, or should only the person reopen it, as with `QUIET`?
-2. The `INBOX` line (22.3): its name (`pending`'s words for the same slot) and place (after `WATCH`); the `instance=unknown` form for a held lock without a readable instance file, also on `WATCH` and `pending`'s `INBOX`: right, or out of scope?
-3. Should `pending` show the requester's watch too (`WATCH none|running …`), for symmetry? The plan leaves it out: the reviewer's answer goes into the mailbox whether the requester's watch runs or not.
-4. Should `send` refuse when `INBOX none` (a new negative outcome)? The plan says no: it is not in what the person decided, it would block a mailbox shared between machines, and the guide carries the rule.
-5. 0.1.1 or 0.2.0 for a new `status` line and a changed guide?
+1. The gate's proof (22.2): the person's word, or a receipt, progress letter or answer published in this session?
+2. The `INBOX` line's name and place, and the `instance=unknown` form?
+3. Should `pending` show the requester's watch too?
+4. Should `send` refuse when `INBOX none`?
+5. 0.1.1 or 0.2.0?
+
+### 22.9 The reviewer's review of the plan (letters 19–21)
+
+Verdict: the slice can go, if only a person's or a model's act opens the gate and `INBOX` stands as a snapshot. Her three required points, taken: a progress letter does not open the gate, since the inbox writes it on its own, also after the turn has ended; a receipt or a final reply opens it only if published in this session after the gate last closed (22.2); the order of the events is explicit, with the person's "stopped" the strongest, `QUIET` left by its documented ways with `status` read again, `NO-RECEIPT` reopened by a new receipt or reply, and `INBOX none` stopping one letter (22.2, the table); "`none` is certain" narrowed to one local probe, with the probe's limit said: a held lock and another I/O error on the file read the same, and `instance=unknown` only for a lock seen held (22.3). Her suggestions, taken: the README's restart steps and the guide name the same opening signals (22.5), and a damaged instance file is tested beside a missing one (22.6). Her answers: the person's word, a fresh receipt and a final reply are enough; `INBOX` after `WATCH`, and `instance=unknown` in all three places in this slice; no `WATCH` in `pending`; no refusal in `send`; 0.1.1, with the new line and form in the release notes.
+
+### 22.10 The reviewer's start script (plan, 2026-12-13)
+
+Zoltán asked (2026-12-13) that the start script the reviewer wrote for the code-review repository's root, `start_codex_intercom.bat`, go into the package and land in the repository's root with it. It starts a Codex turn in the repository with a restricted sandbox, the mailbox as an extra writable root, no approval prompts, and a first instruction to start the review watch: chapter 11, item 4's restricted mode, ready to run.
+
+- **Not at install:** a `dotnet tool` package runs nothing and copies nothing when it is installed or restored. `init` writes it, as every other file: a file of the `codex` kit, at the root (`start_codex_intercom.bat`), in the record, updated by `init --update` (18.6's cases: `KEPT` when changed by hand, `CONFLICT` for a foreign file in the way). The roll-out's `init --update` (22.7) puts it in place.
+- **CRLF:** `cmd.exe` reads a batch file with LF line ends unreliably (a label or a `^` continuation can break), and the templates are read with LF (`Templates.Load`). `GeneratedFile` gets the line end its file is written with: CRLF for the script, LF for the rest. The record's hash normalises CRLF to LF already (18.6), so the hash and `UNCHANGED` work as for every file. ASCII only.
+- **The mailbox's path:** the reviewer's script resolves it in PowerShell from `forge-intercom.json` and the environment, a second copy of part of the locator (chapter 5: no main-checkout fallback, no solution-name default). Two ways (question 22.11, 1):
+  - (a) **ask the tool** (*proposed*): run `dotnet forge-intercom pending` in the script's folder, and take the path from its first line, `MAILBOX <path> (<rule>)`; a `MAILBOX-ERROR` or a missing line stops the script with the tool's message. One locator, the tool's; the path is the one the inbox will name in its own `MAILBOX` line.
+  - (b) keep the script's resolver, word for word as it runs today.
+- **The first instruction:** placeholders only, no name (invariant 1): "Read AI/Forge.AI.InterCom/codex.md, and start the review watch for {{requester.name}}'s letters. Answer the person in the language they write to you in." The script's own line ("Reply to the engineer in his own language") names a role and a gender the package cannot know.
+- **Windows only:** the kit gets no shell script for other systems in this slice; the README says so.
+- **The README:** "After a restart", step 1, and the reviewer's part name the script; `AGENTS.md` does not change.
+- **Tests:** `init` with the `codex` kit writes the script with CRLF and its hash in the record, `--reviewer-kit none` does not, and `--update` after a hand change keeps it (`KEPT`); the rendered text has no `{{`, and names `codex.md`, `--sandbox workspace-write` and `--add-dir`; with (a), a test of the script is not possible without Codex: the trial runs the script's resolver part by hand on a scratch repository (the path it prints equals `pending`'s `MAILBOX` line), and the reviewer starts the script once in the code-review repository after the roll-out. Mutant: the script written with LF.
+
+### 22.11 Questions for the reviewer (the start script)
+
+1. The mailbox's path: ask the tool (a), or keep the script's resolver (b)?
+2. The first instruction's wording, with `codex.md` named: anything the Codex turn needs beyond it?
+3. The Codex options (`-C`, `--sandbox workspace-write`, `--add-dir`, `--ask-for-approval never`): your script runs with them today; any to change for the package?
