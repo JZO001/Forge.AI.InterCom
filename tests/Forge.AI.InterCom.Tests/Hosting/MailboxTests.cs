@@ -364,7 +364,7 @@ public sealed class MailboxTests : IDisposable
         {
             letter = await mailbox.PublishAsync(held, "reviewer", "requester",
                 sent => LetterHeader.ForProgress(request, 1, sent), "Still working.\n",
-                stamp => stamp.Sent <= deadline, TimeSpan.FromSeconds(5), CancellationToken.None);
+                new PublishGuard(stamp => stamp.Sent <= deadline, TimeSpan.FromSeconds(5)), CancellationToken.None);
         }
 
         (letter is not null).ShouldBe(published);

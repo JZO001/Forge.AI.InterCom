@@ -34,6 +34,9 @@ internal static class ReviewerCommands
         Reply,
     }
 
+    /// <summary>What a <c>respond</c> call asks for: its form and its texts.</summary>
+    private sealed record RespondCall(RespondForm Form, string? Receipt, string? Progress, string? Body);
+
     /// <summary>
     /// The receipt (with the progress text), a new progress text, a renewed progress budget, or the final reply
     /// (plan, chapter 17.3). Everything is decided and written under the publish lock, after reading the mailbox again
@@ -83,6 +86,7 @@ internal static class ReviewerCommands
                 $"{requestName} is not a request of '{session.Other.Id}' to '{session.Me.Id}'.");
         }
 
+        var call = new RespondCall(form, receipt, progress, body);
         var notes = new ProgressNotes(session.Mailbox, session.Me.Id, session.Settings.Stuck);
         var time = session.Context.Time;
         (string Name, long Since)? held = null;
@@ -95,8 +99,8 @@ internal static class ReviewerCommands
                 if (unreadable is null)
                 {
                     var state = RequestState.Evaluate(request, letters, session.Times);
-                    return await ActAsync(session, notes, heldLock, form, state, letters, receipt, progress, body,
-                        cancellationToken).ConfigureAwait(false);
+                    return await ActAsync(session, notes, heldLock, call, state, letters, cancellationToken)
+                        .ConfigureAwait(false);
                 }
 
                 // An own letter after the request that cannot be read may be this request's receipt or reply: decide
@@ -139,10 +143,10 @@ internal static class ReviewerCommands
         return string.IsNullOrWhiteSpace(body) ? throw InterComException.WrongCall("The reply is empty.") : body;
     }
 
-    private static async Task<int> ActAsync(Session session, ProgressNotes notes, FileLock heldLock, RespondForm form,
-        RequestState state, IReadOnlyList<Letter> letters, string? receipt, string? progress, string? body,
-        CancellationToken cancellationToken)
+    private static async Task<int> ActAsync(Session session, ProgressNotes notes, FileLock heldLock, RespondCall call,
+        RequestState state, IReadOnlyList<Letter> letters, CancellationToken cancellationToken)
     {
+        var (form, receipt, progress, body) = call;
         var request = state.Request;
         if (state.Reply is { } answer)
         {
@@ -304,7 +308,7 @@ internal static class ReviewerCommands
         public HashSet<string> Skipped { get; } = new(StringComparer.Ordinal);
 
         /// <summary>Since when (the system's monotonic timestamp) a due point's publishing has been blocked.</summary>
-        public Dictionary<string, long> Blocked { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, long> BlockedSince { get; } = new(StringComparer.Ordinal);
 
         /// <summary>The number of the request whose progress letter the inbox worked on last: the next round goes on
         /// from the one after it.</summary>
@@ -330,31 +334,16 @@ internal static class ReviewerCommands
     private static async Task<int> InboxAsync(Arguments arguments, Session session, CancellationToken cancellationToken)
     {
         var minutes = arguments.Number("minutes");
-        if (minutes > Settings.MaxDuration.TotalMinutes)
-        {
-            throw InterComException.WrongCall(string.Create(CultureInfo.InvariantCulture,
-                $"--minutes {minutes}: at most {Settings.MaxDuration.TotalMinutes} (7 days)."));
-        }
-
+        RequesterCommands.CheckMinutes(minutes);
         var replace = arguments.Flag("replace");
         arguments.Done(0, 0, "inbox [--minutes N] [--replace]");
         session.CheckMailbox();
         var time = session.Context.Time;
-        var (outcome, slot, other) = await WatcherSlot.ClaimAsync(session.Mailbox.ParticipantFolder(session.Me.Id),
-            replace, session.Settings.Replace, session.Settings.Stuck, TimeProvider.System, cancellationToken)
+        var (slot, exitCode) = await RequesterCommands.ClaimSlotAsync(session, replace, cancellationToken)
             .ConfigureAwait(false);
-        if (outcome == ClaimOutcome.Running)
+        if (slot is null)
         {
-            session.Line($"RUNNING {other!.Describe()}");
-            return ExitCodes.Done;
-        }
-
-        if (outcome == ClaimOutcome.Busy)
-        {
-            session.Line(other is null
-                ? "BUSY the watch lock is held, and its holder does not say who it is"
-                : $"BUSY {other.Describe()}: it did not let go in {Output.Seconds(session.Settings.ReplaceSeconds)} s");
-            return ExitCodes.Unusable;
+            return exitCode;
         }
 
         using (slot)
@@ -362,7 +351,7 @@ internal static class ReviewerCommands
             DateTimeOffset? until = minutes is null ? null : time.GetUtcNow() + TimeSpan.FromMinutes(minutes.Value);
             var end = until is null ? "stopped" : Output.Time(until.Value);
             session.Line($"WATCHING {session.Mailbox.Path} until {end} as {session.Me.Id}, " +
-                $"instance {slot!.Instance.Id}");
+                $"instance {slot.Instance.Id}");
             var notes = new ProgressNotes(session.Mailbox, session.Me.Id, session.Settings.Stuck);
             var memory = new InboxMemory();
             while (true)
@@ -416,11 +405,14 @@ internal static class ReviewerCommands
                      letter.Name.To == session.Me.Id && !read.Contains(letter.FileName) &&
                      !memory.Unmarked.Contains(letter.FileName)))
         {
-            if (RequesterCommands.Settled(letter, session.Context.Time, session.Settings.Settle, memory.Settling))
+            // Not in the filter above: the look at the letter's size and time is remembered, as in watch.
+            if (!RequesterCommands.Settled(letter, session.Context.Time, session.Settings.Settle, memory.Settling))
             {
-                memory.Unmarked.Add(letter.FileName);
-                session.Line($"NEW {letter.FileName} path={letter.Path}");
+                continue;
             }
+
+            memory.Unmarked.Add(letter.FileName);
+            session.Line($"NEW {letter.FileName} path={letter.Path}");
         }
     }
 
@@ -493,6 +485,31 @@ internal static class ReviewerCommands
         IReadOnlyList<Letter> requests, InboxMemory memory, CancellationToken cancellationToken)
     {
         var letters = session.Mailbox.ReadLetters().ToList();
+        var due = OverdueOrDue(session, letters, requests, memory);
+        var started = TimeProvider.System.GetTimestamp();
+        var tried = 0;
+        foreach (var request in InTurn(due, memory.LastWorked))
+        {
+            if (tried > 0 && TimeProvider.System.GetElapsedTime(started) >= LockMoment)
+            {
+                break;
+            }
+
+            tried++;
+            memory.LastWorked = request.Name.Number;
+            if (await SendProgressAsync(session, notes, heldLock, request, letters, memory, cancellationToken)
+                    .ConfigureAwait(false) is { } letter)
+            {
+                letters.Add(letter);
+            }
+        }
+    }
+
+    /// <summary>The look under the lock: an OVERDUE line for every request past its deadline, and the requests whose
+    /// progress letter is due.</summary>
+    private static List<Letter> OverdueOrDue(Session session, IReadOnlyList<Letter> letters,
+        IReadOnlyList<Letter> requests, InboxMemory memory)
+    {
         var now = session.Context.Time.GetUtcNow();
         var due = new List<Letter>();
         foreach (var request in requests)
@@ -520,23 +537,7 @@ internal static class ReviewerCommands
             }
         }
 
-        var started = TimeProvider.System.GetTimestamp();
-        var tried = 0;
-        foreach (var request in InTurn(due, memory.LastWorked))
-        {
-            if (tried > 0 && TimeProvider.System.GetElapsedTime(started) >= LockMoment)
-            {
-                break;
-            }
-
-            tried++;
-            memory.LastWorked = request.Name.Number;
-            if (await SendProgressAsync(session, notes, heldLock, request, letters, memory, cancellationToken)
-                    .ConfigureAwait(false) is { } letter)
-            {
-                letters.Add(letter);
-            }
-        }
+        return due;
     }
 
     /// <summary>The due requests in turn: those after the last one worked on first, then the others.</summary>
@@ -604,8 +605,9 @@ internal static class ReviewerCommands
 
             var letter = await session.Mailbox.PublishAsync(heldLock, session.Me.Id, session.Other.Id,
                 sent => LetterHeader.ForProgress(request.Name, number, sent), note.Text,
-                stamp => stamp.Sent <= deadline, TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
-            memory.Blocked.Remove(BlockedKey(request, due));
+                new PublishGuard(stamp => stamp.Sent <= deadline, TimeSpan.Zero), cancellationToken)
+                .ConfigureAwait(false);
+            memory.BlockedSince.Remove(BlockedKey(request, due));
             if (letter is null)
             {
                 ReportOverdue(session, state, memory);
@@ -631,9 +633,9 @@ internal static class ReviewerCommands
         InboxMemory memory)
     {
         var key = BlockedKey(request, due);
-        if (!memory.Blocked.TryGetValue(key, out var since))
+        if (!memory.BlockedSince.TryGetValue(key, out var since))
         {
-            memory.Blocked[key] = TimeProvider.System.GetTimestamp();
+            memory.BlockedSince[key] = TimeProvider.System.GetTimestamp();
         }
         else if (TimeProvider.System.GetElapsedTime(since) >= session.Settings.Stuck)
         {

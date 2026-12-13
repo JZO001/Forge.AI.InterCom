@@ -114,31 +114,56 @@ internal sealed partial record Settings
 
     private void Validate()
     {
-        foreach (var participant in new[] { Requester, Reviewer })
+        ValidateParticipants();
+        ValidateTimes();
+
+        if (ProgressLimit is < 0 or > MaxProgressLimit)
         {
-            if (!ParticipantId.IsValid(participant.Id))
-            {
-                throw InterComException.WrongCall(
-                    $"The participant id '{participant.Id.ReplaceLineEndings(" ")}' is not valid: lower-case ASCII " +
-                    "letters, digits and hyphens, starting with a letter, at most 32 characters.");
-            }
+            throw InterComException.WrongCall(string.Create(CultureInfo.InvariantCulture,
+                $"progressLimit is out of range: a whole number from 0 to {MaxProgressLimit}."));
         }
 
-        foreach (var participant in new[] { Requester, Reviewer })
+        // The value goes into a Markdown guide on one line, put in as it is (plan, chapter 20.3).
+        if (FallbackReviewer.Length > MaxFallbackReviewerLength ||
+            FallbackReviewer.Any(character => char.IsControl(character) || IsLineBreak(character)) ||
+            FallbackReviewer.Contains("{{", StringComparison.Ordinal) ||
+            FallbackReviewer.Contains("}}", StringComparison.Ordinal))
         {
-            if (!ValidName().IsMatch(participant.Name))
-            {
-                throw InterComException.WrongCall(
-                    $"The name '{participant.Name.ReplaceLineEndings(" ")}' is not valid: one line, a letter or a " +
-                    "digit first, then letters, digits, spaces, dots, apostrophes and hyphens, at most 64 characters.");
-            }
+            throw FallbackReviewerNotValid();
+        }
+
+        if (ReplaceSeconds * 1000 < 2.0 * PollMilliseconds)
+        {
+            throw InterComException.WrongCall("replaceSeconds must be at least two polls (pollMilliseconds) long: " +
+                "the running watcher looks for a replace request once per poll.");
+        }
+    }
+
+    private void ValidateParticipants()
+    {
+        var participants = new[] { Requester, Reviewer };
+        if (participants.FirstOrDefault(participant => !ParticipantId.IsValid(participant.Id)) is { } wrongId)
+        {
+            throw InterComException.WrongCall(
+                $"The participant id '{wrongId.Id.ReplaceLineEndings(" ")}' is not valid: lower-case ASCII " +
+                "letters, digits and hyphens, starting with a letter, at most 32 characters.");
+        }
+
+        if (participants.FirstOrDefault(participant => !ValidName().IsMatch(participant.Name)) is { } wrongName)
+        {
+            throw InterComException.WrongCall(
+                $"The name '{wrongName.Name.ReplaceLineEndings(" ")}' is not valid: one line, a letter or a " +
+                "digit first, then letters, digits, spaces, dots, apostrophes and hyphens, at most 64 characters.");
         }
 
         if (Requester.Id == Reviewer.Id)
         {
             throw InterComException.WrongCall($"The requester and the reviewer have the same id: '{Requester.Id}'.");
         }
+    }
 
+    private void ValidateTimes()
+    {
         // Checked as numbers, before any becomes a TimeSpan: NaN passes every comparison, and a huge value overflows.
         var times = new (string Name, double Seconds, bool ZeroAllowed)[]
         {
@@ -164,27 +189,6 @@ internal sealed partial record Settings
         if (ProgressLeadSeconds >= ReplyMinutes * 60)
         {
             throw InterComException.WrongCall("progressLeadSeconds must be shorter than replyMinutes.");
-        }
-
-        if (ProgressLimit is < 0 or > MaxProgressLimit)
-        {
-            throw InterComException.WrongCall(string.Create(CultureInfo.InvariantCulture,
-                $"progressLimit is out of range: a whole number from 0 to {MaxProgressLimit}."));
-        }
-
-        // The value goes into a Markdown guide on one line, put in as it is (plan, chapter 20.3).
-        if (FallbackReviewer.Length > MaxFallbackReviewerLength ||
-            FallbackReviewer.Any(character => char.IsControl(character) || IsLineBreak(character)) ||
-            FallbackReviewer.Contains("{{", StringComparison.Ordinal) ||
-            FallbackReviewer.Contains("}}", StringComparison.Ordinal))
-        {
-            throw FallbackReviewerNotValid();
-        }
-
-        if (ReplaceSeconds * 1000 < 2.0 * PollMilliseconds)
-        {
-            throw InterComException.WrongCall("replaceSeconds must be at least two polls (pollMilliseconds) long: " +
-                "the running watcher looks for a replace request once per poll.");
         }
     }
 

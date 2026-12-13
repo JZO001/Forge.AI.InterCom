@@ -35,6 +35,8 @@ internal sealed partial record LetterHeader
 {
     private const string SentFormat = "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'";
 
+    private const string RequestKind = "request";
+
     private LetterHeader(LetterKind kind, string? request, int progress, DateTimeOffset sent)
     {
         Kind = kind;
@@ -73,7 +75,7 @@ internal sealed partial record LetterHeader
     {
         var kind = Kind switch
         {
-            LetterKind.Request => "request",
+            LetterKind.Request => RequestKind,
             LetterKind.Receipt => "receipt",
             LetterKind.Progress => string.Create(CultureInfo.InvariantCulture, $"progress:{Progress}"),
             LetterKind.Reply => "reply",
@@ -112,9 +114,10 @@ internal sealed partial record LetterHeader
             return null;
         }
 
-        var request = match.Groups["request"].Success ? match.Groups["request"].Value : null;
+        var requestGroup = match.Groups["request"];
+        var request = requestGroup.Success ? requestGroup.Value : null;
         var kind = match.Groups["kind"].Value;
-        if (kind == "request")
+        if (kind == RequestKind)
         {
             return request is null ? ForRequest(sent) : null;
         }

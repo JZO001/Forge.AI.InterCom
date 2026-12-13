@@ -21,9 +21,15 @@ internal static class InitCommand
         "init [--requester <id>] [--requester-name <name>] [--reviewer <id>] [--reviewer-name <name>] " +
         "[--requester-kit claude-code|none] [--reviewer-kit codex|none] [--fallback-reviewer <text>|none] [--update]";
 
+    /// <summary>A role's name: its option, its key in the settings file, and its default id.</summary>
+    private const string Requester = "requester";
+
+    /// <inheritdoc cref="Requester"/>
+    private const string Reviewer = "reviewer";
+
     /// <summary>The options that take a value.</summary>
     public static readonly string[] Valued =
-        ["requester", "requester-name", "reviewer", "reviewer-name", "requester-kit", "reviewer-kit",
+        [Requester, "requester-name", Reviewer, "reviewer-name", "requester-kit", "reviewer-kit",
             "fallback-reviewer"];
 
     /// <summary>How long a second <c>init</c> on the same root waits for the first.</summary>
@@ -35,7 +41,7 @@ internal static class InitCommand
         CancellationToken cancellationToken)
     {
         var options = new InitOptions(
-            arguments.Value("requester"), arguments.Value("requester-name"), arguments.Value("reviewer"),
+            arguments.Value(Requester), arguments.Value("requester-name"), arguments.Value(Reviewer),
             arguments.Value("reviewer-name"), arguments.Value("requester-kit"), arguments.Value("reviewer-kit"),
             arguments.Value("fallback-reviewer"), arguments.Flag("update"));
         var root = arguments.Value("root");
@@ -166,18 +172,7 @@ internal static class InitCommand
                 file => file.Path, file => Templates.Render(Templates.Load(file.Template), values),
                 StringComparer.Ordinal);
             var decisions = await DecideAsync(desired, record, cancellationToken).ConfigureAwait(false);
-            var conflicts = decisions.Where(decision => decision.Change == Change.Conflict).ToList();
-            if (conflicts.Count > 0)
-            {
-                foreach (var conflict in conflicts)
-                {
-                    Line($"CONFLICT {conflict.Path}: {conflict.Reason}");
-                }
-
-                var count = conflicts.Count.ToString(CultureInfo.InvariantCulture);
-                throw InterComException.WrongCall($"init wrote nothing: {count} file(s) in the way are not files " +
-                    "of forge-intercom init; move them away and run it again.");
-            }
+            StopOnConflicts(decisions);
 
             // 4. The mailbox: with the environment, as every command finds it.
             var location = MailboxLocator.Resolve(context with { StartDirectory = root }, settingsPath, located);
@@ -188,33 +183,17 @@ internal static class InitCommand
             // 5. The writes: the settings, the journal, the files, the record.
             RemoveOwnLeftovers(decisions.Select(decision => decision.Path));
             await WriteSettingsAsync(settingsPath, merge, cancellationToken).ConfigureAwait(false);
-            var files = await ApplyAsync(decisions, record, recordPath, requesterKit, reviewerKit, cancellationToken)
+            var files = await ApplyAsync(decisions, recordPath, requesterKit, reviewerKit, cancellationToken)
                 .ConfigureAwait(false);
-            try
+            var final = new InitRecord
             {
-                var final = new InitRecord
-                {
-                    Tool = ToolVersion,
-                    RequesterKit = requesterKit,
-                    ReviewerKit = reviewerKit,
-                    Files = files,
-                };
-                if (!await RecordOnDiskIsAsync(recordPath, final, cancellationToken).ConfigureAwait(false))
-                {
-                    await WriteRecordFileAsync(recordPath, final, cancellationToken).ConfigureAwait(false);
-                }
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
-                                                   or InterComException)
-            {
-                // After changes the journal still names the run, and the next run finishes it; without changes
-                // there is no journal, and the same command again writes the record.
-                throw InterComException.Unusable("ERROR", decisions.Any(IsChange)
-                    ? $"init stopped after its changes, before its final record: {exception.Message} Run init " +
-                        "--update to finish it."
-                    : $"init could not write its record: {exception.Message} Run the same command again.",
-                    exception);
-            }
+                Tool = ToolVersion,
+                RequesterKit = requesterKit,
+                ReviewerKit = reviewerKit,
+                Files = files,
+            };
+            await WriteFinalRecordAsync(recordPath, final, decisions.Any(IsChange), cancellationToken)
+                .ConfigureAwait(false);
 
             // 6. The mailbox's README, under the publish lock that every worktree shares. The repository is done by
             // now, so a failure here says so: the two roots get no transaction of their own (the reviewer, letter 105).
@@ -249,6 +228,50 @@ internal static class InitCommand
             return ExitCodes.Done;
         }
 
+        /// <summary>Stops the run before anything is written when a path is in the way: a CONFLICT line for
+        /// each.</summary>
+        private void StopOnConflicts(List<Decision> decisions)
+        {
+            var conflicts = decisions.Where(decision => decision.Change == Change.Conflict).ToList();
+            if (conflicts.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var conflict in conflicts)
+            {
+                Line($"CONFLICT {conflict.Path}: {conflict.Reason}");
+            }
+
+            var count = conflicts.Count.ToString(CultureInfo.InvariantCulture);
+            throw InterComException.WrongCall($"init wrote nothing: {count} file(s) in the way are not files " +
+                "of forge-intercom init; move them away and run it again.");
+        }
+
+        /// <summary>The record as the run leaves it, unless the disk holds it already.</summary>
+        private async Task WriteFinalRecordAsync(string recordPath, InitRecord final, bool changed,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                if (!await RecordOnDiskIsAsync(recordPath, final, cancellationToken).ConfigureAwait(false))
+                {
+                    await WriteRecordFileAsync(recordPath, final, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                                   or InterComException)
+            {
+                // After changes the journal still names the run, and the next run finishes it; without changes
+                // there is no journal, and the same command again writes the record.
+                throw InterComException.Unusable("ERROR", changed
+                    ? $"init stopped after its changes, before its final record: {exception.Message} Run init " +
+                        "--update to finish it."
+                    : $"init could not write its record: {exception.Message} Run the same command again.",
+                    exception);
+            }
+        }
+
         private static string Kit(string value, string kit, string option) =>
             value == kit || value == GeneratedFiles.NoKit
                 ? value
@@ -266,15 +289,15 @@ internal static class InitCommand
             }
 
             var node = existing is null
-                ? new JsonObject()
+                ? []
                 : JsonNode.Parse(existing, new JsonNodeOptions { PropertyNameCaseInsensitive = true },
                     new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true })
                     as JsonObject ?? throw InterComException.WrongCall($"{path} is not a JSON object.");
             var added = new List<string>();
-            var requesterId = Merge(node, "requester", "id", options.RequesterId, () => "requester", added, path);
-            Merge(node, "requester", "name", options.RequesterName, () => DefaultName(requesterId), added, path);
-            var reviewerId = Merge(node, "reviewer", "id", options.ReviewerId, () => "reviewer", added, path);
-            Merge(node, "reviewer", "name", options.ReviewerName, () => DefaultName(reviewerId), added, path);
+            var requesterId = Merge(node, Requester, "id", options.RequesterId, () => Requester, added, path);
+            Merge(node, Requester, "name", options.RequesterName, () => DefaultName(requesterId), added, path);
+            var reviewerId = Merge(node, Reviewer, "id", options.ReviewerId, () => Reviewer, added, path);
+            Merge(node, Reviewer, "name", options.ReviewerName, () => DefaultName(reviewerId), added, path);
             if (!node.TryGetPropertyValue("mailboxName", out var name) || name is null)
             {
                 // The name rules of chapter 5, without the environment: a test's or a machine's mailbox is never baked
@@ -318,11 +341,14 @@ internal static class InitCommand
 
             if (part[key] is JsonValue present && present.TryGetValue<string>(out var value))
             {
-                return option is null || option == value
-                    ? value
-                    : throw InterComException.WrongCall(
-                        $"--{participant}{(key == "id" ? string.Empty : "-name")} {option}: {path} says " +
-                        $"{participant}.{key} is '{value}'. The file decides: change it there.");
+                if (option is not null && option != value)
+                {
+                    var flag = key == "id" ? participant : $"{participant}-name";
+                    throw InterComException.WrongCall($"--{flag} {option}: {path} says {participant}.{key} is " +
+                        $"'{value}'. The file decides: change it there.");
+                }
+
+                return value;
             }
 
             var chosen = option ?? fallback();
@@ -341,9 +367,12 @@ internal static class InitCommand
             List<string> added, string path)
         {
             const string key = "fallbackReviewer";
-            var wanted = option is null ? null
-                : option == GeneratedFiles.NoKit ? string.Empty
-                : Settings.FallbackReviewerOf(option);
+            var wanted = option switch
+            {
+                null => null,
+                GeneratedFiles.NoKit => string.Empty,
+                _ => Settings.FallbackReviewerOf(option),
+            };
             if (node[key] is JsonValue present && present.TryGetValue<string>(out var value))
             {
                 if (wanted is not null && wanted != Settings.FallbackReviewerOf(value))
@@ -446,57 +475,58 @@ internal static class InitCommand
                 string? next = null;
                 record?.Files.TryGetValue(path, out recorded);
                 record?.Next?.TryGetValue(path, out next);
-                var known = recorded is not null || next is not null;
                 var owned = disk.Hash is not null && (disk.Hash == recorded || disk.Hash == next);
-                var keptHash = recorded ?? next;
-                if (desired.TryGetValue(path, out var text))
-                {
-                    var hash = GeneratedFiles.Hash(text);
-                    decisions.Add(disk.Kind switch
-                    {
-                        // A known path keeps its recorded hash: a file that appears there while init runs
-                        // stays the record's, so the next run keeps it instead of calling it foreign.
-                        DiskKind.Absent => new(path, Change.Write, text, hash, disk, known ? keptHash : null,
-                            null),
-                        DiskKind.Folder => new(path, Change.Conflict, null, null, disk, null,
-                            "a folder is in its place"),
-                        DiskKind.NotUtf8 when known => new(path, Change.Kept, null, null, disk, keptHash,
-                            "not valid UTF-8; delete it and run init --update for the new version"),
-                        DiskKind.NotUtf8 => new(path, Change.Conflict, null, null, disk, null,
-                            "it is not a file of forge-intercom init"),
-                        // A file written with CRLF that came back with LF (a checkout with eol=lf) or a BOM has the
-                        // same normalised hash, yet cmd.exe reads it unreliably: it is the tool's own text, so it
-                        // is written again (plan, 22.10).
-                        _ when disk.Hash == hash && GeneratedFiles.IsCrlf(path) &&
-                            disk.Raw != GeneratedFiles.WithLineEnds(path, text) =>
-                            new(path, Change.Update, text, hash, disk, null, null),
-                        _ when disk.Hash == hash => new(path, Change.Unchanged, null, hash, disk, null, null),
-                        _ when owned => new(path, Change.Update, text, hash, disk, null, null),
-                        _ when known => new(path, Change.Kept, null, null, disk, keptHash,
-                            "changed by hand; delete it and run init --update for the new version"),
-                        _ => new(path, Change.Conflict, null, null, disk, null,
-                            "it is not a file of forge-intercom init"),
-                    });
-                }
-                else
-                {
-                    decisions.Add(disk.Kind switch
-                    {
-                        DiskKind.Absent => new(path, Change.Drop, null, null, disk, null, null),
-                        _ when owned => new(path, Change.Remove, null, null, disk, null, null),
-                        _ => new(path, Change.Kept, null, null, disk, null,
-                            "no longer generated; changed by hand, so left in place"),
-                    });
-                }
+                decisions.Add(desired.TryGetValue(path, out var text)
+                    ? Generated(path, text, disk, owned, keptHash: recorded ?? next)
+                    : NoLongerGenerated(path, disk, owned));
             }
 
             return decisions;
         }
 
+        /// <summary>A path the kits generate. <paramref name="keptHash"/> is the hash the record knows it by: null for
+        /// a path the record does not name.</summary>
+        private static Decision Generated(string path, string text, DiskFile disk, bool owned, string? keptHash)
+        {
+            var known = keptHash is not null;
+            var hash = GeneratedFiles.Hash(text);
+            return disk.Kind switch
+            {
+                // A known path keeps its recorded hash: a file that appears there while init runs stays the
+                // record's, so the next run keeps it instead of calling it foreign.
+                DiskKind.Absent => new(path, Change.Write, text, hash, disk, keptHash, null),
+                DiskKind.Folder => new(path, Change.Conflict, null, null, disk, null, "a folder is in its place"),
+                DiskKind.NotUtf8 when known => new(path, Change.Kept, null, null, disk, keptHash,
+                    "not valid UTF-8; delete it and run init --update for the new version"),
+                DiskKind.NotUtf8 => new(path, Change.Conflict, null, null, disk, null,
+                    "it is not a file of forge-intercom init"),
+                // A file written with CRLF that came back with LF (a checkout with eol=lf) or a BOM has the same
+                // normalised hash, yet cmd.exe reads it unreliably: it is the tool's own text, so it is written
+                // again (plan, 22.10).
+                _ when disk.Hash == hash && GeneratedFiles.IsCrlf(path) &&
+                    disk.Raw != GeneratedFiles.WithLineEnds(path, text) =>
+                    new(path, Change.Update, text, hash, disk, null, null),
+                _ when disk.Hash == hash => new(path, Change.Unchanged, null, hash, disk, null, null),
+                _ when owned => new(path, Change.Update, text, hash, disk, null, null),
+                _ when known => new(path, Change.Kept, null, null, disk, keptHash,
+                    "changed by hand; delete it and run init --update for the new version"),
+                _ => new(path, Change.Conflict, null, null, disk, null, "it is not a file of forge-intercom init"),
+            };
+        }
+
+        /// <summary>A path the record names and the kits no longer generate.</summary>
+        private static Decision NoLongerGenerated(string path, DiskFile disk, bool owned) => disk.Kind switch
+        {
+            DiskKind.Absent => new(path, Change.Drop, null, null, disk, null, null),
+            _ when owned => new(path, Change.Remove, null, null, disk, null, null),
+            _ => new(path, Change.Kept, null, null, disk, null,
+                "no longer generated; changed by hand, so left in place"),
+        };
+
         /// <summary>The journal, then every change, each checked again right before it; the record's files part as
         /// the run leaves it.</summary>
-        private async Task<SortedDictionary<string, string>> ApplyAsync(List<Decision> decisions, InitRecord? record,
-            string recordPath, string requesterKit, string reviewerKit, CancellationToken cancellationToken)
+        private async Task<SortedDictionary<string, string>> ApplyAsync(List<Decision> decisions, string recordPath,
+            string requesterKit, string reviewerKit, CancellationToken cancellationToken)
         {
             var final = new SortedDictionary<string, string>(StringComparer.Ordinal);
             var changes = decisions.Where(decision => decision.Change is Change.Write or Change.Update or Change.Remove)

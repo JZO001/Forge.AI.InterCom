@@ -112,7 +112,7 @@ internal static class RequesterCommands
                 state = RequestState.Evaluate(request, letters, session.Times);
                 Report(session, state, letters, atStart, reported);
                 decision = state.Decide(time.GetUtcNow());
-                if (decision != WaitDecision.Reply && Unreadable(letters, ref unreadable))
+                if (decision != WaitDecision.Reply && HeldByUnreadable(session, letters, request, ref unreadable))
                 {
                     decision = WaitDecision.Pending;
                 }
@@ -139,34 +139,38 @@ internal static class RequesterCommands
             await Task.Delay(session.Settings.Poll, time, cancellationToken).ConfigureAwait(false);
             letters = mailbox.ReadLetters();
         }
+    }
 
-        // A later letter of the reviewer that cannot be read may be the answer: no negative decision while one is
-        // there, but not forever. Only such a letter counts (the reviewer, letter 76): an outgoing letter or one of
-        // another pair cannot answer this request. Its clock is tied to its name, and starts anew for another letter;
-        // it is the monotonic one, so a correction of the system's clock neither ends the hold nor stretches it.
-        bool Unreadable(IReadOnlyList<Letter> current, ref (string Name, long Since)? held)
+    /// <summary>
+    /// A later letter of the reviewer that cannot be read may be the answer: no negative decision while one is there,
+    /// but not forever. Only such a letter counts (the reviewer, letter 76): an outgoing letter or one of another pair
+    /// cannot answer this request. Its clock is tied to its name, and starts anew for another letter; it is the
+    /// monotonic one, so a correction of the system's clock neither ends the hold nor stretches it.
+    /// </summary>
+    private static bool HeldByUnreadable(Session session, IReadOnlyList<Letter> letters, Letter request,
+        ref (string Name, long Since)? held)
+    {
+        var stuck = UnreadableAfter(session, letters, request);
+        if (stuck is null)
         {
-            var stuck = UnreadableAfter(session, current, request);
-            if (stuck is null)
-            {
-                held = null;
-                return false;
-            }
-
-            if (held?.Name != stuck.FileName)
-            {
-                held = (stuck.FileName, time.GetTimestamp());
-            }
-
-            if (time.GetElapsedTime(held.Value.Since) >= session.Settings.Stuck)
-            {
-                throw InterComException.Unusable("MAILBOX-ERROR",
-                    $"{stuck.Path} could not be read for {Output.Seconds(session.Settings.StuckSeconds)} s, " +
-                    "so no decision is safe.");
-            }
-
-            return true;
+            held = null;
+            return false;
         }
+
+        var time = session.Context.Time;
+        if (held?.Name != stuck.FileName)
+        {
+            held = (stuck.FileName, time.GetTimestamp());
+        }
+
+        if (time.GetElapsedTime(held.Value.Since) >= session.Settings.Stuck)
+        {
+            throw InterComException.Unusable("MAILBOX-ERROR",
+                $"{stuck.Path} could not be read for {Output.Seconds(session.Settings.StuckSeconds)} s, " +
+                "so no decision is safe.");
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -215,13 +219,13 @@ internal static class RequesterCommands
             }
         }
 
-        foreach (var letter in letters.Where(letter => !atStart.Contains(letter.FileName) &&
-                     session.IsReadable(letter) && letter.Header?.Request != state.Request.FileName))
+        foreach (var name in letters.Where(letter => !atStart.Contains(letter.FileName) &&
+                         session.IsReadable(letter) && letter.Header?.Request != state.Request.FileName &&
+                         !reported.Contains(letter.FileName))
+                     .Select(letter => letter.FileName))
         {
-            if (reported.Add(letter.FileName))
-            {
-                session.Line($"ALSO {letter.FileName}");
-            }
+            reported.Add(name);
+            session.Line($"ALSO {name}");
         }
     }
 
@@ -235,12 +239,7 @@ internal static class RequesterCommands
     private static async Task<int> WatchAsync(Arguments arguments, Session session, CancellationToken cancellationToken)
     {
         var minutes = arguments.Number("minutes") ?? 30;
-        if (minutes > Settings.MaxDuration.TotalMinutes)
-        {
-            throw InterComException.WrongCall(string.Create(CultureInfo.InvariantCulture,
-                $"--minutes {minutes}: at most {Settings.MaxDuration.TotalMinutes} (7 days)."));
-        }
-
+        CheckMinutes(minutes);
         var once = arguments.Flag("once");
         var replace = arguments.Flag("replace");
         var afterText = arguments.Value("after");
@@ -254,30 +253,17 @@ internal static class RequesterCommands
         arguments.Done(0, 0, "watch [--minutes N] [--once] [--after N] [--replace]");
         session.CheckMailbox();
         var time = session.Context.Time;
-        // The take-over waits on the system's clock, not the session's: it is an operational timeout, not a protocol
-        // time.
-        var (outcome, slot, other) = await WatcherSlot.ClaimAsync(session.Mailbox.ParticipantFolder(session.Me.Id),
-            replace, session.Settings.Replace, session.Settings.Stuck, TimeProvider.System, cancellationToken)
-            .ConfigureAwait(false);
-        if (outcome == ClaimOutcome.Running)
+        var (slot, exitCode) = await ClaimSlotAsync(session, replace, cancellationToken).ConfigureAwait(false);
+        if (slot is null)
         {
-            session.Line($"RUNNING {other!.Describe()}");
-            return ExitCodes.Done;
-        }
-
-        if (outcome == ClaimOutcome.Busy)
-        {
-            session.Line(other is null
-                ? "BUSY the watch lock is held, and its holder does not say who it is"
-                : $"BUSY {other.Describe()}: it did not let go in {Output.Seconds(session.Settings.ReplaceSeconds)} s");
-            return ExitCodes.Unusable;
+            return exitCode;
         }
 
         using (slot)
         {
             var until = time.GetUtcNow() + TimeSpan.FromMinutes(minutes);
             session.Line($"WATCHING {session.Mailbox.Path} until {Output.Time(until)} as {session.Me.Id}, " +
-                $"instance {slot!.Instance.Id}");
+                $"instance {slot.Instance.Id}");
             var reported = new HashSet<string>(StringComparer.Ordinal);
             var settling = new Dictionary<string, (long Size, DateTime Written, long Since)>(StringComparer.Ordinal);
             var unreadable = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -296,34 +282,10 @@ internal static class RequesterCommands
                 // yet (one still settling, a late receipt held back) in this run too, not only in the next.
                 var read = await session.Mailbox.ReadMarksAsync(session.Me.Id, cancellationToken).ConfigureAwait(false);
                 ReportUnreadable(session, letters, after, unreadable);
-                foreach (var (receipt, request, deadline) in LateReceipts(session, letters, after, read))
+                if (ReportLateReceipts(session, letters, after, read, reported, once) ||
+                    ReportNew(session, letters, after, read, reported, settling, once))
                 {
-                    if (reported.Add(receipt.FileName))
-                    {
-                        session.Line($"LATE-RECEIPT {receipt.FileName} for {request.FileName} " +
-                            $"deadline={Output.Time(deadline)}");
-                        if (once)
-                        {
-                            return ExitCodes.Done;
-                        }
-                    }
-                }
-
-                foreach (var letter in letters.Where(letter => session.IsReadable(letter) &&
-                             letter.Name.Number > after && !read.Contains(letter.FileName) &&
-                             !reported.Contains(letter.FileName)))
-                {
-                    if (letter.IsUnmarked && !Settled(letter, time, session.Settings.Settle, settling))
-                    {
-                        continue;
-                    }
-
-                    reported.Add(letter.FileName);
-                    session.Line($"NEW {letter.FileName}{Title(letter)}");
-                    if (once)
-                    {
-                        return ExitCodes.Done;
-                    }
+                    return ExitCodes.Done;
                 }
 
                 if (now >= until)
@@ -334,6 +296,90 @@ internal static class RequesterCommands
 
                 await Task.Delay(session.Settings.Poll, time, cancellationToken).ConfigureAwait(false);
             }
+        }
+    }
+
+    /// <summary>The LATE-RECEIPT lines of a watch round, each once; true when <paramref name="once"/> ends the watch
+    /// with one.</summary>
+    private static bool ReportLateReceipts(Session session, IReadOnlyList<Letter> letters, int after,
+        HashSet<string> read, HashSet<string> reported, bool once)
+    {
+        foreach (var (receipt, request, deadline) in LateReceipts(session, letters, after, read))
+        {
+            if (!reported.Add(receipt.FileName))
+            {
+                continue;
+            }
+
+            session.Line($"LATE-RECEIPT {receipt.FileName} for {request.FileName} deadline={Output.Time(deadline)}");
+            if (once)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The NEW lines of a watch round, each once, an unmarked letter once it has settled; true when
+    /// <paramref name="once"/> ends the watch with one.</summary>
+    private static bool ReportNew(Session session, IReadOnlyList<Letter> letters, int after, HashSet<string> read,
+        HashSet<string> reported, Dictionary<string, (long Size, DateTime Written, long Since)> settling, bool once)
+    {
+        foreach (var letter in letters.Where(letter => session.IsReadable(letter) &&
+                     letter.Name.Number > after && !read.Contains(letter.FileName) &&
+                     !reported.Contains(letter.FileName)))
+        {
+            if (letter.IsUnmarked && !Settled(letter, session.Context.Time, session.Settings.Settle, settling))
+            {
+                continue;
+            }
+
+            reported.Add(letter.FileName);
+            session.Line($"NEW {letter.FileName}{Title(letter)}");
+            if (once)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>A watcher's <c>--minutes</c>: at most <see cref="Settings.MaxDuration"/>.</summary>
+    internal static void CheckMinutes(double? minutes)
+    {
+        if (minutes > Settings.MaxDuration.TotalMinutes)
+        {
+            throw InterComException.WrongCall(string.Create(CultureInfo.InvariantCulture,
+                $"--minutes {minutes}: at most {Settings.MaxDuration.TotalMinutes} (7 days)."));
+        }
+    }
+
+    /// <summary>
+    /// Claims the role's watcher slot for <c>watch</c> or <c>inbox</c> (plan, chapter 6). Without it, the RUNNING or
+    /// BUSY line is written, and the slot is null beside the exit code. The take-over waits on the system's clock, not
+    /// the session's: it is an operational timeout, not a protocol time.
+    /// </summary>
+    internal static async Task<(WatcherSlot? Slot, int ExitCode)> ClaimSlotAsync(Session session, bool replace,
+        CancellationToken cancellationToken)
+    {
+        var (outcome, slot, other) = await WatcherSlot.ClaimAsync(session.Mailbox.ParticipantFolder(session.Me.Id),
+            replace, session.Settings.Replace, session.Settings.Stuck, TimeProvider.System, cancellationToken)
+            .ConfigureAwait(false);
+        switch (outcome)
+        {
+            case ClaimOutcome.Running:
+                session.Line($"RUNNING {other!.Describe()}");
+                return (null, ExitCodes.Done);
+            case ClaimOutcome.Busy:
+                session.Line(other is null
+                    ? "BUSY the watch lock is held, and its holder does not say who it is"
+                    : $"BUSY {other.Describe()}: it did not let go in " +
+                        $"{Output.Seconds(session.Settings.ReplaceSeconds)} s");
+                return (null, ExitCodes.Unusable);
+            default:
+                return (slot, ExitCodes.Done);
         }
     }
 
@@ -362,6 +408,26 @@ internal static class RequesterCommands
             session.Line($"UNREAD {letter.FileName}{note}{Title(letter)}");
         }
 
+        var expired = ReportOpen(session, letters);
+
+        // The lines above are a snapshot of this look. QUIET tells the requester to stop writing, so it is said only
+        // from a look under the publish lock (the reviewer, letter 91): a reply stamped in time stays out of sight
+        // until its rename, which happens under the lock. A lock taken for the whole moment leaves it out.
+        if (expired >= 2 && await ConfirmedExpiredAsync(session, cancellationToken).ConfigureAwait(false) is
+                var confirmed and >= 2)
+        {
+            var count = confirmed.ToString(CultureInfo.InvariantCulture);
+            session.Line($"QUIET {count} open requests passed their deadlines: write no more until the reviewer " +
+                "answers or a person says it is back");
+        }
+
+        return ExitCodes.Done;
+    }
+
+    /// <summary>The OPEN line of each of the requester's open requests; the number of them past their deadlines,
+    /// leaving out one whose answer may be a letter that cannot be read now.</summary>
+    private static int ReportOpen(Session session, IReadOnlyList<Letter> letters)
+    {
         var now = session.Context.Time.GetUtcNow();
         var expired = 0;
         foreach (var request in letters.Where(session.IsMyRequest))
@@ -382,18 +448,7 @@ internal static class RequesterCommands
                 (unreadable is null ? string.Empty : $" unreadable={unreadable.FileName}"));
         }
 
-        // The lines above are a snapshot of this look. QUIET tells the requester to stop writing, so it is said only
-        // from a look under the publish lock (the reviewer, letter 91): a reply stamped in time stays out of sight
-        // until its rename, which happens under the lock. A lock taken for the whole moment leaves it out.
-        if (expired >= 2 && await ConfirmedExpiredAsync(session, cancellationToken).ConfigureAwait(false) is
-                var confirmed and >= 2)
-        {
-            var count = confirmed.ToString(CultureInfo.InvariantCulture);
-            session.Line($"QUIET {count} open requests passed their deadlines: write no more until the reviewer " +
-                "answers or a person says it is back");
-        }
-
-        return ExitCodes.Done;
+        return expired;
     }
 
     /// <summary>The requester's open requests past their deadlines, counted from a look under the publish lock,
@@ -516,17 +571,18 @@ internal static class RequesterCommands
             unreadable.Remove(name);
         }
 
-        foreach (var letter in letters.Where(letter => letter.Unreadable && letter.Name.Number > after &&
-                     letter.Name.From == session.Other.Id && letter.Name.To == session.Me.Id))
+        foreach (var name in letters.Where(letter => letter.Unreadable && letter.Name.Number > after &&
+                     letter.Name.From == session.Other.Id && letter.Name.To == session.Me.Id)
+                     .Select(letter => letter.FileName))
         {
-            if (!unreadable.TryGetValue(letter.FileName, out var since))
+            if (!unreadable.TryGetValue(name, out var since))
             {
-                unreadable[letter.FileName] = time.GetTimestamp();
+                unreadable[name] = time.GetTimestamp();
             }
             else if (since != long.MaxValue && time.GetElapsedTime(since) >= session.Settings.Stuck)
             {
-                unreadable[letter.FileName] = long.MaxValue;
-                session.Line($"UNREADABLE {letter.FileName}: it could not be read for " +
+                unreadable[name] = long.MaxValue;
+                session.Line($"UNREADABLE {name}: it could not be read for " +
                     $"{Output.Seconds(session.Settings.StuckSeconds)} s");
             }
         }

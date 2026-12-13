@@ -1,24 +1,28 @@
 namespace Forge.AI.InterCom.Hosting;
 
 /// <summary>A failure the tool reports in one line and an exit code, instead of a stack trace.</summary>
-internal sealed class InterComException : Exception
+public sealed class InterComException : Exception
 {
+    private const string ErrorPrefix = "ERROR";
+
+    /// <summary>A wrong call without a message.</summary>
     public InterComException()
     {
     }
 
+    /// <summary>A wrong call.</summary>
     public InterComException(string message)
-        : this(ExitCodes.WrongCall, "ERROR", message)
+        : this(ExitCodes.WrongCall, ErrorPrefix, message)
     {
     }
 
+    /// <summary>The tool cannot do its job, for the reason in <paramref name="innerException"/>.</summary>
     public InterComException(string message, Exception innerException)
-        : base(message, innerException)
+        : this(ExitCodes.Unusable, ErrorPrefix, message, innerException)
     {
-        ExitCode = ExitCodes.Unusable;
-        Prefix = "ERROR";
     }
 
+    /// <summary>A failure with its exit code and its line's prefix.</summary>
     public InterComException(int exitCode, string prefix, string message, Exception? innerException = null)
         : base(message, innerException)
     {
@@ -26,13 +30,14 @@ internal sealed class InterComException : Exception
         Prefix = prefix;
     }
 
+    /// <summary>The exit code the tool ends with.</summary>
     public int ExitCode { get; } = ExitCodes.WrongCall;
 
     /// <summary>The line's prefix, e.g. ERROR or MAILBOX-ERROR.</summary>
-    public string Prefix { get; } = "ERROR";
+    public string Prefix { get; } = ErrorPrefix;
 
     /// <summary>A wrong call: an unknown command or option, a missing argument, an invalid setting.</summary>
-    public static InterComException WrongCall(string message) => new(ExitCodes.WrongCall, "ERROR", message);
+    public static InterComException WrongCall(string message) => new(ExitCodes.WrongCall, ErrorPrefix, message);
 
     /// <summary>The tool cannot do its job, e.g. the mailbox cannot be read or written.</summary>
     public static InterComException Unusable(string prefix, string message, Exception? innerException = null) =>
