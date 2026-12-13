@@ -720,6 +720,142 @@ public sealed class InitCommandTests : IDisposable
         (await Init("--update")).Lines.ShouldContain($"KEPT {Readme}: a folder is in its place");
     }
 
+    /// <summary>
+    /// The reviewer's case (letter 105): a foreign handle holds the replacing rename back; meanwhile an editor saves
+    /// the target; the handle goes. The "editor" saves only once init's temporary file is there, that is, after
+    /// init's re-check right before the change, so only a check before every attempt can see it.
+    /// </summary>
+    private static Task<string> SaveWhileHeldAsync(FileStream held, string folder, string temporaryPattern,
+        string target, string text) => Task.Run(async () =>
+        {
+            try
+            {
+                var attempt = 0;
+                for (; attempt < 1000 &&
+                     !Directory.EnumerateFiles(folder, temporaryPattern, SearchOption.AllDirectories).Any(); attempt++)
+                {
+                    await Task.Delay(5);
+                }
+
+                await Task.Delay(60);
+                File.WriteAllText(target, text);
+
+                // The handle goes some time after the save, not at once: a save and a release in the same instant
+                // would fall between init's check and its rename, a gap the check does not promise to close.
+                await Task.Delay(50);
+                return attempt < 1000 ? $"the editor saved after {attempt} looks" : "init's temporary never seen";
+            }
+            finally
+            {
+                await held.DisposeAsync();
+            }
+        });
+
+    [Fact]
+    public async Task AGeneratedFileSavedWhileTheRenameIsHeldBack_ShouldBeKept()
+    {
+        await InitializedAsync();
+        File.WriteAllText(RepoPath("forge-intercom.json"), Read("forge-intercom.json").Replace(
+            "\"Reviewer\"", "\"Rita\"", StringComparison.Ordinal));
+        Task<string>? editor = null;
+        _tool.BeforeInitChange = path =>
+        {
+            if (path == Protocol)
+            {
+                // A reader that shares reading and writing, not deletion: it blocks the rename, not the editor.
+                var held = new FileStream(RepoPath(Protocol), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                editor = SaveWhileHeldAsync(held, Path.GetDirectoryName(RepoPath(Protocol))!, "protocol.md.*.tmp",
+                    RepoPath(Protocol), "An editor's save.\n");
+            }
+        };
+
+        var (code, lines) = await Init("--update");
+        var seen = await editor!.WaitAsync(Patience);
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines.ShouldContain($"KEPT {Protocol}: changed while init ran; run init --update again", seen);
+        Read(Protocol).ShouldBe("An editor's save.\n");
+        _tool.BeforeInitChange = null;
+        (await Init("--update")).Lines.ShouldContain(line =>
+            line.StartsWith($"KEPT {Protocol}: changed by hand", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ASettingsFileSavedWhileTheRenameIsHeldBack_ShouldStopTheRun_AndKeepTheSave()
+    {
+        const string start = "{ \"requester\": { \"id\": \"alpha\" }, \"reviewer\": { \"id\": \"beta\" } }";
+        File.WriteAllText(RepoPath("forge-intercom.json"), start);
+        var held = new FileStream(RepoPath("forge-intercom.json"), FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite);
+        var editor = SaveWhileHeldAsync(held, _repo, "forge-intercom.json.*.tmp", RepoPath("forge-intercom.json"),
+            "{ \"requester\": { \"id\": \"alpha\", \"name\": \"Saved\" }, \"reviewer\": { \"id\": \"beta\" } }");
+
+        var (code, lines) = await Init();
+        var seen = await editor.WaitAsync(Patience);
+
+        code.ShouldBe(ExitCodes.WrongCall, seen);
+        lines[^1].ShouldContain("changed while init ran: run init again.");
+        Read("forge-intercom.json").ShouldContain("\"Saved\"");
+        File.Exists(RepoPath(Protocol)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AMailboxReadmeTakenOverWhileTheRenameIsHeldBack_ShouldBeKept()
+    {
+        await InitializedAsync();
+        File.WriteAllText(RepoPath("forge-intercom.json"), Read("forge-intercom.json").Replace(
+            "\"Reviewer\"", "\"Rita\"", StringComparison.Ordinal));
+        var held = new FileStream(Readme, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var editor = SaveWhileHeldAsync(held, _box, "readme-*.tmp", Readme, "# Ours now\n");
+
+        var (code, lines) = await Init("--update");
+        var seen = await editor.WaitAsync(Patience);
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines.ShouldContain($"KEPT {Readme}: changed while init ran", seen);
+        File.ReadAllText(Readme).ShouldBe("# Ours now\n");
+    }
+
+    [Fact]
+    public async Task AMailboxReadmeThatCannotBeWritten_ShouldSayTheRepositoryIsDone()
+    {
+        await InitializedAsync();
+        File.WriteAllText(RepoPath("forge-intercom.json"), Read("forge-intercom.json").Replace(
+            "\"Reviewer\"", "\"Rita\"", StringComparison.Ordinal));
+        _tool.With("FORGE_INTERCOM_STUCK_SECONDS", "1");
+        int code;
+        IReadOnlyList<string> lines;
+        using (new FileStream(Readme, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            (code, lines) = await Init("--update");
+        }
+
+        code.ShouldBe(ExitCodes.Unusable);
+        lines[^1].ShouldStartWith("ERROR init set the repository up, but not the mailbox's README.md:");
+        lines[^1].ShouldEndWith("Run init --update to finish it.");
+        Read(Record).ShouldNotContain("\"next\"");
+        (await Init("--update")).Lines.ShouldContain($"UPDATED {Readme}");
+    }
+
+    [Fact]
+    public async Task TheRootLock_ShouldBeOne_ForACheckoutReachedThroughAJunction()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var alias = _temp.Combine("alias");
+        await JunctionAsync(alias, _repo);
+
+        Forge.AI.InterCom.Cli.InitCommand.RootLockPath(alias).ShouldBe(
+            Forge.AI.InterCom.Cli.InitCommand.RootLockPath(_repo));
+        Forge.AI.InterCom.Cli.InitCommand.RootLockPath(Path.Combine(alias, "src")).ShouldBe(
+            Forge.AI.InterCom.Cli.InitCommand.RootLockPath(Path.Combine(_repo, "src")));
+        Forge.AI.InterCom.Cli.InitCommand.RootLockPath(_temp.Combine("other")).ShouldNotBe(
+            Forge.AI.InterCom.Cli.InitCommand.RootLockPath(_repo));
+    }
+
     [Fact]
     public async Task TheMailboxReadme_ShouldBeReplaced_WhileItIsTheTools()
     {

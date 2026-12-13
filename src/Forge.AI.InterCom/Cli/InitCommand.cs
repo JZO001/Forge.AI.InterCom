@@ -66,12 +66,23 @@ internal static class InitCommand
     {
         var folder = Path.Combine(Path.GetTempPath(), "forge-intercom");
         Directory.CreateDirectory(folder);
-        var key = Convert.ToHexString(SHA256.HashData(Utf8NoBom.GetBytes(root.ToUpperInvariant())))[..32];
-        var path = Path.Combine(folder, $"init-{key}.lock");
+        var path = RootLockPath(root);
         return await FileLock.AcquireAsync(path, RootLockWait, TimeProvider.System, cancellationToken)
                 .ConfigureAwait(false) ??
             throw InterComException.Unusable("BUSY",
                 $"another init works in {root}, and did not finish in {Output.Seconds(RootLockWait.TotalSeconds)} s.");
+    }
+
+    /// <summary>
+    /// The root lock's file: named by a hash of the root's canonical path, its links resolved, so one checkout reached
+    /// through a junction and through its own path gets one lock (the reviewer, letter 105).
+    /// </summary>
+    internal static string RootLockPath(string root)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "forge-intercom");
+        var canonical = GeneratedFiles.Canonical(root);
+        var key = Convert.ToHexString(SHA256.HashData(Utf8NoBom.GetBytes(canonical.ToUpperInvariant())))[..32];
+        return Path.Combine(folder, $"init-{key}.lock");
     }
 
     /// <summary>The name a participant gets when none is given: the id with its first letter in upper case.</summary>
@@ -199,14 +210,22 @@ internal static class InitCommand
                     exception);
             }
 
-            // 6. The mailbox's README, under the publish lock that every worktree shares.
-            using (var heldLock = await mailbox.LockAsync(cancellationToken).ConfigureAwait(false))
+            // 6. The mailbox's README, under the publish lock that every worktree shares. The repository is done by
+            // now, so a failure here says so: the two roots get no transaction of their own (the reviewer, letter 105).
+            try
             {
+                using var heldLock = await mailbox.LockAsync(cancellationToken).ConfigureAwait(false);
                 var readme = Templates.Render(Templates.Load(Templates.MailboxReadme), values);
                 var (word, reason) = await mailbox.WriteReadmeAsync(heldLock, readme, cancellationToken)
                     .ConfigureAwait(false);
                 var path = Path.Combine(location.Path, Mailbox.ReadmeFileName);
                 Line(reason is null ? $"{word} {path}" : $"{word} {path}: {reason}");
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                                   or InterComException)
+            {
+                throw InterComException.Unusable("ERROR", "init set the repository up, but not the mailbox's " +
+                    $"README.md: {exception.Message} Run init --update to finish it.", exception);
             }
 
             // 7. The line for each CLI's instruction file.
@@ -226,7 +245,7 @@ internal static class InitCommand
         private SettingsMerge MergeSettings(string path)
         {
             GeneratedFiles.CheckNoLink(root, Settings.FileName);
-            var existing = File.Exists(path) ? File.ReadAllText(path) : null;
+            var existing = GeneratedFiles.ReadTextShared(path);
             if (existing is not null)
             {
                 // A file the tool cannot read is a wrong call here as for every command.
@@ -326,9 +345,7 @@ internal static class InitCommand
             }
 
             // Read again right before the write: an editor may have changed it since it was read.
-            var now = File.Exists(path)
-                ? await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)
-                : null;
+            var now = GeneratedFiles.ReadTextShared(path);
             if (now != merge.Existing)
             {
                 throw InterComException.WrongCall($"{path} changed while init ran: run init again.");
@@ -336,9 +353,16 @@ internal static class InitCommand
 
             GeneratedFiles.CheckNoLink(root, Settings.FileName);
             if (!await GeneratedFiles.WriteAsync(path, merge.Text!, overwrite: merge.Existing is not null, Stuck,
-                    cancellationToken).ConfigureAwait(false))
+                    cancellationToken, () =>
+                    {
+                        // Again before every attempt: an editor may save it while a foreign handle holds the rename.
+                        GeneratedFiles.CheckNoLink(root, Settings.FileName);
+                        return GeneratedFiles.ReadTextShared(path) == merge.Existing;
+                    }).ConfigureAwait(false))
             {
-                throw InterComException.WrongCall($"{path} appeared while init ran: run init again.");
+                throw InterComException.WrongCall(merge.Existing is null
+                    ? $"{path} appeared while init ran: run init again."
+                    : $"{path} changed while init ran: run init again.");
             }
 
             Line(merge.How == "written"
@@ -531,8 +555,14 @@ internal static class InitCommand
                     Line($"WROTE {path}");
                     return decision.Hash;
                 default:
-                    await GeneratedFiles.WriteAsync(full, decision.Text!, overwrite: true, Stuck, cancellationToken)
-                        .ConfigureAwait(false);
+                    if (!await GeneratedFiles.WriteAsync(full, decision.Text!, overwrite: true, Stuck,
+                            cancellationToken, () => StillAsDecided(decision)).ConfigureAwait(false))
+                    {
+                        _counts.Kept++;
+                        Line($"KEPT {path}: changed while init ran; run init --update again");
+                        return decision.Disk.Hash;
+                    }
+
                     _counts.Updated++;
                     Line($"UPDATED {path}");
                     return decision.Hash;
@@ -592,11 +622,19 @@ internal static class InitCommand
             {
                 var path = Path.Combine(root, file);
                 // Whitespace-insensitive: a repository that wraps its lines keeps the line present.
-                Line(File.Exists(path) && Collapsed(File.ReadAllText(path)).Contains(Collapsed(text),
-                        StringComparison.Ordinal)
+                Line(GeneratedFiles.ReadTextShared(path) is { } content &&
+                    Collapsed(content).Contains(Collapsed(text), StringComparison.Ordinal)
                     ? $"LINE-PRESENT {file}"
                     : $"ADD-LINE {file}: {text}");
             }
+        }
+
+        /// <summary>Whether a path is still what its decision saw: checked before every replacing attempt.</summary>
+        private bool StillAsDecided(Decision decision)
+        {
+            GeneratedFiles.CheckNoLink(root, decision.Path);
+            var now = GeneratedFiles.LookOnce(FullPath(decision.Path));
+            return now.Kind == decision.Disk.Kind && now.Hash == decision.Disk.Hash;
         }
 
         private static string Collapsed(string text) =>

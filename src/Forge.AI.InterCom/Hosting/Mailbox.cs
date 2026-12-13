@@ -388,10 +388,22 @@ internal sealed class Mailbox
         {
             await File.WriteAllTextAsync(temporary, text, Utf8NoBom, cancellationToken).ConfigureAwait(false);
             var replace = existing.Kind == DiskKind.File;
-            await FileRetry.RunAsync(() => File.Move(temporary, path, replace), _stuck,
-                $"{path} could not be written", cancellationToken).ConfigureAwait(false);
-            moved = true;
-            return (replace ? "UPDATED" : "WROTE", null);
+            var changed = false;
+            await FileRetry.RunAsync(() =>
+            {
+                // Again before every attempt (the reviewer, letter 105): a person may take the README over (remove
+                // the marker) or write one while a foreign handle holds the rename back.
+                var now = GeneratedFiles.LookOnce(path);
+                if (now.Kind != existing.Kind || now.Hash != existing.Hash)
+                {
+                    changed = true;
+                    return;
+                }
+
+                File.Move(temporary, path, replace);
+                moved = true;
+            }, _stuck, $"{path} could not be written", cancellationToken).ConfigureAwait(false);
+            return changed ? ("KEPT", "changed while init ran") : (replace ? "UPDATED" : "WROTE", null);
         }
         finally
         {

@@ -58,27 +58,54 @@ internal static class GeneratedFiles
         "sha256:" + Convert.ToHexString(SHA256.HashData(Utf8NoBom.GetBytes(Normalise(text))));
 
     /// <summary>A path's state on the disk: absent, a folder, a file that is not UTF-8, or a file with its hash and
-    /// its normalised text.</summary>
+    /// its normalised text. A foreign handle that keeps the file from being read is waited for, at most
+    /// <paramref name="stuck"/>.</summary>
     public static async Task<DiskFile> LookAsync(string fullPath, TimeSpan stuck, CancellationToken cancellationToken)
+    {
+        var look = DiskFile.Absent;
+        await FileRetry.RunAsync(() => look = LookOnce(fullPath), stuck, $"{fullPath} could not be read",
+            cancellationToken).ConfigureAwait(false);
+        return look;
+    }
+
+    /// <summary>A text file's content, read shared for writing and deletion, so the read never makes an editor's
+    /// save fail; null when the file is not there.</summary>
+    public static string? ReadTextShared(string fullPath)
+    {
+        try
+        {
+            using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>One look at a path, as <see cref="LookAsync"/>; an I/O error (a foreign handle) is thrown, for the
+    /// caller's retry.</summary>
+    public static DiskFile LookOnce(string fullPath)
     {
         if (Directory.Exists(fullPath))
         {
             return DiskFile.Folder;
         }
 
-        byte[]? bytes = null;
-        await FileRetry.RunAsync(() =>
+        byte[] bytes;
+        try
         {
-            try
-            {
-                bytes = File.ReadAllBytes(fullPath);
-            }
-            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
-            {
-                bytes = null;
-            }
-        }, stuck, $"{fullPath} could not be read", cancellationToken).ConfigureAwait(false);
-        if (bytes is null)
+            // Shared for writing and deletion: the look never makes an editor's save fail. A save it reads half of
+            // gives another hash, so the file counts as changed: the safe side.
+            using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            bytes = buffer.ToArray();
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
             return DiskFile.Absent;
         }
@@ -92,6 +119,30 @@ internal static class GeneratedFiles
         {
             return DiskFile.NotUtf8;
         }
+    }
+
+    /// <summary>
+    /// A folder's path with its links resolved, part by part (a junction or a symbolic link anywhere on it), so two
+    /// paths to one folder give one answer. A part that does not exist is kept as written.
+    /// </summary>
+    public static string Canonical(string path, int depth = 0)
+    {
+        var full = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path));
+        var root = System.IO.Path.GetPathRoot(full)!;
+        var current = root;
+        foreach (var part in full[root.Length..].Split(System.IO.Path.DirectorySeparatorChar,
+                     StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = System.IO.Path.Combine(current, part);
+            var folder = new DirectoryInfo(current);
+            if (depth < 32 && folder.Exists && folder.LinkTarget is not null &&
+                folder.ResolveLinkTarget(returnFinalTarget: true) is { } target)
+            {
+                current = Canonical(target.FullName, depth + 1);
+            }
+        }
+
+        return current;
     }
 
     /// <summary>
@@ -122,10 +173,13 @@ internal static class GeneratedFiles
     /// <summary>
     /// Writes a file whole: a temporary file beside it, then a rename. Without <paramref name="overwrite"/> the rename
     /// does not replace a file that appeared meanwhile, and the result is false. A foreign handle on the file is waited
-    /// for, at most <paramref name="stuck"/>.
+    /// for, at most <paramref name="stuck"/>. With <paramref name="unchanged"/>, every replacing attempt first asks
+    /// whether the target is still what the caller decided on (the reviewer, letter 105): an editor may save it while
+    /// a foreign handle holds the rename back; then nothing is written, and the result is false. The check and the
+    /// rename are two steps, not one atomic swap: a save between them is not seen.
     /// </summary>
     public static async Task<bool> WriteAsync(string fullPath, string text, bool overwrite, TimeSpan stuck,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Func<bool>? unchanged = null)
     {
         var folder = System.IO.Path.GetDirectoryName(fullPath)!;
         Directory.CreateDirectory(folder);
@@ -148,10 +202,19 @@ internal static class GeneratedFiles
                 }
             }
 
-            await FileRetry.RunAsync(() => File.Move(temporary, fullPath, overwrite: true), stuck,
-                $"{fullPath} could not be written", cancellationToken).ConfigureAwait(false);
-            moved = true;
-            return true;
+            var changed = false;
+            await FileRetry.RunAsync(() =>
+            {
+                if (unchanged is not null && !unchanged())
+                {
+                    changed = true;
+                    return;
+                }
+
+                File.Move(temporary, fullPath, overwrite: true);
+                moved = true;
+            }, stuck, $"{fullPath} could not be written", cancellationToken).ConfigureAwait(false);
+            return !changed;
         }
         finally
         {
