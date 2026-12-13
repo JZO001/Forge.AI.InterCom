@@ -34,10 +34,9 @@ tool makes the exchange reliable:
   best;
 - the times and numbers are the same whatever the machine's culture, and the output is UTF-8.
 
-> **Status: 0.1.0, the first release, not on nuget.org yet:** until it is, install it from a folder (see
-> [Installation](#installation)). Both sides work and are tested: the requester's `send`, `wait`, `watch`, `status`,
-> `read` and `next`, the reviewer's `respond`, `inbox` and `pending`, and `init`, which sets a repository up. What
-> comes next: see [Roadmap](#roadmap).
+> **Status: 0.1.0, the first release.** Both sides work and are tested: the requester's `send`, `wait`, `watch`,
+> `status`, `read` and `next`, the reviewer's `respond`, `inbox` and `pending`, and `init`, which sets a repository
+> up. What comes next: see [Roadmap](#roadmap).
 
 ---
 
@@ -125,10 +124,9 @@ Forge.AI.InterCom is designed for developers who want to:
 
 ## Installation
 
-Until 0.1.0 is on nuget.org, install it **from a folder** (below), from a package packed from this repository.
-
-As a **local tool** of a repository (recommended: the version is pinned in the repository's
-`.config/dotnet-tools.json`, and `dotnet tool restore` brings it into every clone and worktree):
+As a **local tool** of a repository (recommended: the version is pinned in the repository's tool manifest,
+`dotnet-tools.json`, which the .NET 11 SDK writes at the root and older SDKs under `.config/`, and `dotnet tool
+restore` brings it into every clone and worktree):
 
 ```bash
 dotnet new tool-manifest              # once per repository
