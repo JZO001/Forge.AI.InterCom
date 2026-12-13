@@ -877,7 +877,7 @@ Her suggestions, taken: the package appears in the feed by a rename without over
 
 ## 20. Slice 4b: the requester's fallback reviewer (plan, 2026-12-13)
 
-*Status: plan, for the reviewer's review (20.8). Zoltán decided the rule on 2026-12-13 for the code-review repository (its D-129) and asked for it in the package too ("ki tudjuk bővíteni a szabályrendszert, ami a csomagba is belekerül" ("can we extend the rules so that they go into the package too")), before slice 5's switch-over.*
+*Status: plan, reviewed (letters 125–127, 20.9). Zoltán decided the rule on 2026-12-13 for the code-review repository (its D-129) and asked for it in the package too ("ki tudjuk bővíteni a szabályrendszert, ami a csomagba is belekerül" ("can we extend the rules so that they go into the package too")), before slice 5's switch-over.*
 
 ### 20.1 The rule
 
@@ -891,7 +891,9 @@ the requester gives the same letter to a **fallback reviewer** named in the sett
 - **The requester's side only** (Zoltán: "ez a szabály csak neked szól, nem Aurorának" ("this rule is for you, not for Aurora")): `reviewer.md` and the reviewer's kit do not change, and neither does the protocol.
 - **Not in the mailbox:** every answer there is the reviewer's; the fallback's answer does not close the request (it stays expired, and counts toward `QUIET`, as it should: the reviewer did not answer). The requester tells the person that the answer was the fallback's.
 - **A later answer of the reviewer's** is worked in too, weighed with the fallback's.
-- **Off by default:** a repository that names no fallback reviewer gets today's guides, word for word.
+- **Off by default:** a repository that names no fallback reviewer gets today's guides, byte for byte.
+- **Unread letters first** (the reviewer, letter 127): before a `QUIET` sends a request to the fallback, the requester reads every `UNREAD` letter, and runs `status` again if one of them may change the decision; an answer of the reviewer's already known is used, not replaced. A late answer may come as a `NEW` line alone, without a `LATE-RECEIPT` first; it is worked in either way.
+- **Only a reviewer that can run here** (the reviewer, letter 127): the fallback is one the requester's environment offers and allows, and it only reads the worktree. If it cannot be started, the requester says so to the person and goes on as without a fallback (for a finished change: the person's review). The fallback's opinion, like the reviewer's, never stands in for the person's approval.
 
 ### 20.2 What the tool does, and what it does not
 
@@ -899,17 +901,17 @@ the requester gives the same letter to a **fallback reviewer** named in the sett
 
 ### 20.3 The setting
 
-`fallbackReviewer` in `forge-intercom.json`: a description of whom to ask and how, e.g. `"a Fable subagent (the Agent tool, model \"fable\")"`. Empty or absent (the default): no fallback. One line, at most 200 characters, no `{{` or `}}`; anything else is a wrong settings file (`ERROR`, exit 2, as for the other keys).
+`fallbackReviewer` in `forge-intercom.json`: a description of whom to ask and how, e.g. `"a Fable subagent (the Agent tool, model \"fable\")"`. The value is trimmed; empty, only whitespace, or absent (the default): no fallback. At most 200 characters, no control character and no line or paragraph separator (CR, LF, U+0085, U+2028, U+2029: it goes into Markdown), no `{{` or `}}`; anything else is a wrong settings file, as a wrong value of another key is. It is put into the guide once, as it is: a value is never read as a placeholder.
 
 - The name of a model or a CLI is the receiving repository's choice and lives in its settings file, never in the package (invariant 1).
-- **No environment override** (question 20.8, 2): the key only shapes the generated guides, and `init` never renders from the environment (18.5); a `FORGE_INTERCOM_FALLBACK_REVIEWER` would be read by nothing. The convention in `AGENTS.md` ("every tunable value … with a `FORGE_INTERCOM_*` override") becomes "every value a command reads at run time".
+- **No environment override** (question 20.8, 2): the key only shapes the generated guides, and `init` never renders from the environment (18.5); a `FORGE_INTERCOM_FALLBACK_REVIEWER` would be read by nothing. The convention in `AGENTS.md` becomes, in the reviewer's words (letter 127): "Settings used by the live mailbox commands have a `FORGE_INTERCOM_*` override. Settings used only to generate guides are read from the repository settings file."
 - `init` does not write the key into a new settings file (it is optional); the README's table and `requester.md`'s header line name it. After setting it, `init --update` renders the guides again (`UPDATED`, or `KEPT` for a guide changed by hand).
 
 ### 20.4 The templates
 
 The renderer knows only placeholders today. Two ways (question 20.8, 1):
 
-- (a) **Sections in the template** (*recommended*): `{{#fallbackReviewer}}…{{/fallbackReviewer}}` is kept when the value is set, `{{^fallbackReviewer}}…{{/fallbackReviewer}}` when it is empty, as in Mustache; not nested, and an unclosed or unknown section is the tool's own fault (as an unknown placeholder is). The guide's text stays in the template, where `TemplatesTests` guards it.
+- (a) **Sections in the template** (*chosen*, the reviewer agreeing): `{{#fallbackReviewer}}…{{/fallbackReviewer}}` is kept when the value is set, `{{^fallbackReviewer}}…{{/fallbackReviewer}}` when it is empty, as in Mustache. A flat, strict grammar: a section tag stands alone on its line, and the line goes with it; sections do not nest; a close without an open, a close of another name, an open left unclosed and a section of an unknown key are the tool's own fault, as an unknown placeholder is, and so is an unknown placeholder in the branch that is left out. The guide's text stays in the template, where `TemplatesTests` guards it.
 - (b) Placeholders whose values are whole sentences, written in code. Simpler, but the guide's text would move into C#.
 
 `requester.md` then says, with the fallback set:
@@ -922,13 +924,13 @@ Without the fallback, the text is today's. The `claude-code` kit does not change
 
 ### 20.5 The README and `AGENTS.md`
 
-The settings table gets the row; the requester's part says what the fallback is for; "What it does not do": the tool does not start the fallback reviewer, the requester does. `AGENTS.md`: the convention's new wording (20.3).
+The settings table gets the row; the requester's part says what the fallback is for, that `init --update` renders the guide after the key is set or removed, and that a `KEPT` guide (changed by hand) keeps its old text until it is deleted; "What it does not do": the tool does not start the fallback reviewer, the requester does. `AGENTS.md`: the convention's new wording (20.3).
 
 ### 20.6 Tests
 
-- Settings: the key read, its default empty, the three wrong values (a line break, more than 200 characters, `{{`), and that no environment variable sets it.
+- Settings: the key read and trimmed, its default empty, whitespace only as empty, the wrong values (CR, LF, U+0085, U+2028, U+2029, another control character, more than 200 characters, `{{`, `}}`), and that no environment variable sets it.
 - The renderer: a set and an empty value for both kinds of section, a section left open, a section of an unknown key, and a section inside a section, each as specified.
-- `init`: with the fallback set, `requester.md` has the section and the changed lines; without it, `requester.md` is byte for byte what the template gives today; `reviewer.md`, `codex.md`, `protocol.md` and the mailbox's `README.md` are the same with and without it; setting it later makes `init --update` say `UPDATED AI/Forge.AI.InterCom/requester.md` and nothing else.
+- `init`: with the fallback set, `requester.md` has the section and the changed lines; without it, `requester.md` is byte for byte what the tool wrote before this slice (a copy of that output, `0.1.0` at `fd603ba`, kept as test data); `reviewer.md`, `codex.md`, `protocol.md`, the kit and the mailbox's `README.md` are the same with and without it; setting it later makes `init --update` say `UPDATED AI/Forge.AI.InterCom/requester.md` and nothing else, and removing it again brings the earlier `requester.md` back, byte for byte (the reviewer, letter 127).
 - `TemplatesTests`: every section in a template is closed and names a known key.
 - The pack script (19.5) passes; a mutant that renders the fallback into `reviewer.md` must fail a test.
 
@@ -942,3 +944,7 @@ Chapter 12 gets slice 4b between 4 and 5. Slice 5's switch-over sets `fallbackRe
 2. A settings key without an environment override, and the convention reworded (20.3): any objection?
 3. Should `status` (or `wait`'s closing line) say anything about the fallback, or is the guide enough? The plan changes no output line.
 4. The fallback's answer outside the mailbox, the request left expired and counting toward `QUIET` (20.1): any concern for the protocol state?
+
+### 20.9 The reviewer's review of the plan (letters 125–127)
+
+Verdict: 4b can be built. Her two required points, taken into 20.1: the unread letters first (before a `QUIET` sends a request to the fallback; a late answer may come as `NEW` alone), and only a fallback the environment offers and allows, read-only, with the earlier branch when it cannot be started, and never in place of the person's approval. Her answers: sections in the template, with a flat, strict grammar whose validator also catches an orphan close, a close of another name and a wrong placeholder in the branch left out; the value put in once; whitespace only as empty, and the output without the fallback byte for byte as before (20.4, 20.6); the key only in the file, with her wording for the convention (20.3); no new output line, the README saying that `init --update` is needed after setting it, and what a `KEPT` guide means (20.5); the fallback's answer outside the mailbox (20.1). Her suggestion, taken: `init --update` with the key set and then removed, the other side's files byte-identical in both steps, and a Unicode line separator among the wrong values (20.6).
