@@ -132,10 +132,13 @@ one matches, read it.
   A trial runs with its own `NUGET_PACKAGES` and `DOTNET_CLI_HOME`, as `tools/pack.ps1` does.
 - **Release:**
   1. Raise `VersionPrefix` and `PackageReleaseNotes` in `src/Forge.AI.InterCom/Forge.AI.InterCom.csproj`, unless the
-     version was never published, and commit.
-  2. Set `FORGE_INTERCOM_FORBIDDEN_WORDS` to the names that must not ship (the maintainer's list; never written into
-     this repository), and run `pwsh tools/pack.ps1` from a clean worktree. It stops on the first failed check, and
-     only then puts the package into the main checkout's `artifacts/`, never over an existing one.
+     version was never published; for the first release on nuget.org, remove the README's "not on nuget.org yet"
+     lines (the status and the installation). Commit, and merge into `main`.
+  2. Pack from a detached worktree at that commit of `main` (`git worktree add --detach
+     C:\Src\Forge.AI.InterCom-release main`): the nuspec and Source Link record the commit, and the main checkout is
+     not built in. Set `FORGE_INTERCOM_FORBIDDEN_WORDS` to the names that must not ship (the maintainer's list; never
+     written into this repository), and run `pwsh tools/pack.ps1`. It stops on the first failed check, and only then
+     puts the package into the main checkout's `artifacts/`, never over an existing one. Remove the worktree.
   3. The maintainer publishes it from there, and tags the commit.
 
 ## Keeping this file current

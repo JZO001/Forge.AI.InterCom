@@ -447,7 +447,10 @@ try {
     New-Item -ItemType Directory $feed | Out-Null
     Copy-Item $nupkg.FullName $feed
     $sdk8 = Get-NewestSdk '8'
-    $targets = @([pscustomobject]@{ Name = 'newest'; Sdk = (Get-NewestSdk ''); Tfm = 'net10.0' })
+    # The SDK picks the newest asset it can run: net10.0 from the 10 SDK on, net8.0 before (measured with 8, 9, 11).
+    $newest = Get-NewestSdk ''
+    $newestTfm = ($newest.Major -ge 10) ? 'net10.0' : 'net8.0'
+    $targets = @([pscustomobject]@{ Name = 'newest'; Sdk = $newest; Tfm = $newestTfm })
     if ($null -ne $sdk8) { $targets += [pscustomobject]@{ Name = 'sdk8'; Sdk = $sdk8; Tfm = 'net8.0' } }
     else { Say 'TARGET SKIPPED: no .NET 8 SDK on this machine; the net8.0 asset runs only in the roll-forward step' }
 
