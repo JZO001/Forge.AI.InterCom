@@ -216,6 +216,7 @@ Every time is a finite number of at most 7 days (`watch --minutes` too); `pollMi
 2. The reviewer's commands (`inbox`, `pending`, `respond`) and the scheduling of the progress letters; the two-process idempotency and recovery trials (chapter 10).
 3. `init`, the templates and the manifest, with the Codex turn's life cycle in the reviewer's kit.
 4. The packaging and the local package source; the English README.
+4b. The requester's fallback reviewer (chapter 20): a setting rendered into the requester's guide.
 5. The code-review repository's switch-over, as a separate step: the live swap in the two CLIs and the first live trial.
 6. Later: the design repository's switch-over.
 
@@ -873,3 +874,71 @@ Verdict: it can go with fixes; the multi-process round, the two SDKs and the sep
 Her suggestions, taken: the package appears in the feed by a rename without overwriting from a temporary name; the wait for a child's output pipes has its deadline too; the watchers' standard error is read from the start, and `watch --once` must exit with 0; the version must be the project's `VersionPrefix`, and the version properties MSBuild reads from the environment are removed before the build.
 
 **Verified:** the script passes as a local build (33 s) and as a release with the word list; 334 tests. Mutants, each stopping the script at its step with the output untouched: the build pointed at the watched user folders (the fingerprint), the build without `--artifacts-path` (the worktree's `bin`), the watcher's dll swapped for a copy elsewhere with the same relative path, the mailbox root moved to a sibling folder with a longer name, a forbidden word inside an `<authors>` pair in the README, and an exported `Version` with its removal undone; as a control, an exported `Version` with the removal in place passes. The eight earlier mutants (19.10) are caught again. The isolation mutant runs against test folders put in place of the user's, never against the user's own.
+
+## 20. Slice 4b: the requester's fallback reviewer (plan, 2026-12-13)
+
+*Status: plan, for the reviewer's review (20.8). Zoltán decided the rule on 2026-12-13 for the code-review repository (its D-129) and asked for it in the package too ("ki tudjuk bővíteni a szabályrendszert, ami a csomagba is belekerül" ("can we extend the rules so that they go into the package too")), before slice 5's switch-over.*
+
+### 20.1 The rule
+
+Whenever the requester writes to the reviewer and expects an answer (a plan review, a code review, a question: every request), and
+
+- `wait` ends with `NO-RECEIPT` (no receipt and no answer within the receipt window), or
+- `wait` ends with `NO-REPLY` (acknowledged, but the live deadline passed without an answer or a progress letter that would have extended it),
+
+the requester gives the same letter to a **fallback reviewer** named in the settings, and goes on with its answer as it would with the reviewer's. While `status` says `QUIET`, it writes no letter to the reviewer and sends every request straight to the fallback reviewer.
+
+- **The requester's side only** (Zoltán: "ez a szabály csak neked szól, nem Aurorának" ("this rule is for you, not for Aurora")): `reviewer.md` and the reviewer's kit do not change, and neither does the protocol.
+- **Not in the mailbox:** every answer there is the reviewer's; the fallback's answer does not close the request (it stays expired, and counts toward `QUIET`, as it should: the reviewer did not answer). The requester tells the person that the answer was the fallback's.
+- **A later answer of the reviewer's** is worked in too, weighed with the fallback's.
+- **Off by default:** a repository that names no fallback reviewer gets today's guides, word for word.
+
+### 20.2 What the tool does, and what it does not
+
+`forge-intercom` is a command-line tool: it cannot start a subagent. It already prints the two signals (`NO-RECEIPT`, `NO-REPLY`) and `QUIET`; the rule lives in the generated guide, rendered from the settings. No command, line or exit code changes.
+
+### 20.3 The setting
+
+`fallbackReviewer` in `forge-intercom.json`: a description of whom to ask and how, e.g. `"a Fable subagent (the Agent tool, model \"fable\")"`. Empty or absent (the default): no fallback. One line, at most 200 characters, no `{{` or `}}`; anything else is a wrong settings file (`ERROR`, exit 2, as for the other keys).
+
+- The name of a model or a CLI is the receiving repository's choice and lives in its settings file, never in the package (invariant 1).
+- **No environment override** (question 20.8, 2): the key only shapes the generated guides, and `init` never renders from the environment (18.5); a `FORGE_INTERCOM_FALLBACK_REVIEWER` would be read by nothing. The convention in `AGENTS.md` ("every tunable value … with a `FORGE_INTERCOM_*` override") becomes "every value a command reads at run time".
+- `init` does not write the key into a new settings file (it is optional); the README's table and `requester.md`'s header line name it. After setting it, `init --update` renders the guides again (`UPDATED`, or `KEPT` for a guide changed by hand).
+
+### 20.4 The templates
+
+The renderer knows only placeholders today. Two ways (question 20.8, 1):
+
+- (a) **Sections in the template** (*recommended*): `{{#fallbackReviewer}}…{{/fallbackReviewer}}` is kept when the value is set, `{{^fallbackReviewer}}…{{/fallbackReviewer}}` when it is empty, as in Mustache; not nested, and an unclosed or unknown section is the tool's own fault (as an unknown placeholder is). The guide's text stays in the template, where `TemplatesTests` guards it.
+- (b) Placeholders whose values are whole sentences, written in code. Simpler, but the guide's text would move into C#.
+
+`requester.md` then says, with the fallback set:
+
+- under "Before writing": with `QUIET`, write no letter to the reviewer, and send the request to the fallback reviewer;
+- for `NO-RECEIPT` and `NO-REPLY`: give the same letter to {{fallbackReviewer}}, instead of going on alone;
+- a new section, "If {{reviewer.name}} does not answer": what the fallback gets (the letter itself, with the worktree's path, the base commit, the plan or the diff command, the checks run and the questions; the repository's instruction files and `protocol.md`/`reviewer.md`, named, since a subagent reads nothing on its own; that it only reads the worktree), the answer's shape (`reviewer.md`'s: the verdict; required, suggested, nice to have; the answers), that its answer stays out of the mailbox and is reported as the fallback's, and that a later answer of the reviewer's is weighed with it (`LATE-RECEIPT`, then `NEW`).
+
+Without the fallback, the text is today's. The `claude-code` kit does not change: `NO-RECEIPT` and `NO-REPLY` are `wait`'s lines, and the kit points to `requester.md` for what follows; `reviewer.md` and `codex.md` never mention the fallback.
+
+### 20.5 The README and `AGENTS.md`
+
+The settings table gets the row; the requester's part says what the fallback is for; "What it does not do": the tool does not start the fallback reviewer, the requester does. `AGENTS.md`: the convention's new wording (20.3).
+
+### 20.6 Tests
+
+- Settings: the key read, its default empty, the three wrong values (a line break, more than 200 characters, `{{`), and that no environment variable sets it.
+- The renderer: a set and an empty value for both kinds of section, a section left open, a section of an unknown key, and a section inside a section, each as specified.
+- `init`: with the fallback set, `requester.md` has the section and the changed lines; without it, `requester.md` is byte for byte what the template gives today; `reviewer.md`, `codex.md`, `protocol.md` and the mailbox's `README.md` are the same with and without it; setting it later makes `init --update` say `UPDATED AI/Forge.AI.InterCom/requester.md` and nothing else.
+- `TemplatesTests`: every section in a template is closed and names a known key.
+- The pack script (19.5) passes; a mutant that renders the fallback into `reviewer.md` must fail a test.
+
+### 20.7 The slices
+
+Chapter 12 gets slice 4b between 4 and 5. Slice 5's switch-over sets `fallbackReviewer` in the code-review repository's `forge-intercom.json`, so its D-129 is carried by the generated guide.
+
+### 20.8 Questions for the reviewer
+
+1. Sections in the template (20.4 a) or sentences in code (b)?
+2. A settings key without an environment override, and the convention reworded (20.3): any objection?
+3. Should `status` (or `wait`'s closing line) say anything about the fallback, or is the guide enough? The plan changes no output line.
+4. The fallback's answer outside the mailbox, the request left expired and counting toward `QUIET` (20.1): any concern for the protocol state?
