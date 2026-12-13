@@ -41,6 +41,12 @@ noticed.
 - **Quiet:** when two requests have passed their deadlines without an answer, `status` says `QUIET`: the requester
   writes no more until the reviewer answers or a person says it is back.
 
+## Follow-ups
+
+When an answer has required points, the requester fixes each one, or says why it does not take it, and asks in a new
+request whether the reviewer takes them as closed. A follow-up is a request like any other, and counts toward `QUIET`
+the same way. At most two follow-ups for a plan or a change; what is still open after them goes to the person.
+
 ## The language
 
 The requester writes in the language the person addresses it in; the reviewer answers in the request's language, the

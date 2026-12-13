@@ -273,6 +273,16 @@ READ 03_reviewer_to_requester.md
    until the reviewer answers or a person says it is back. It says so only from a look under the publish lock, so a
    reply being renamed in at that moment is counted.
 
+### When the requester asks
+
+The requester's guide (`requester.md`) names default occasions: a plan before the coding starts, a finished change
+after the requester's own checks, and up to two follow-ups when an answer has required points; beyond them, any
+question that expects an answer. A change to comments or prose only is not asked. Every occasion passes the gate
+(below). The repository's own rules replace a default occasion by occasion: write them into its instruction files
+(`CLAUDE.md`, `AGENTS.md`), not into the generated guide, which `init --update` rewrites. With a fallback reviewer
+(the `claude-code` kit's default), each occasion while the reviewer does not run starts a fallback run, up to four for
+one piece of work; a rule such as "ask the reviewer only on the person's word" turns the defaults off.
+
 ### The first letter of a session
 
 A requester that writes on its own when nobody reviews only collects `NO-RECEIPT`s and open requests that count toward

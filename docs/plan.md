@@ -1597,6 +1597,21 @@ Verdict: build it with changes. Taken, all of it, as 26.2 now says:
 - **The answers:** two follow-ups, then the person, is right; the exception as first worded was too loose; the
   follow-up rule needed "Found late"; a repository's rule replaces a default occasion by occasion, not the whole list.
 
-**Open for the maintainer:** with the gate closed, does a plan go to the fallback reviewer too, or only a finished
-change? Chapter 23's words named code review. The assistant recommends both: a plan review catches the costly mistakes
-earliest, and a repository that finds the runs too many says so in a rule.
+**Decided by the maintainer** (2026-12-13), on the one question left open: with the gate closed, a plan goes to the
+fallback reviewer too, not only a finished change (chapter 23's words had named code review). A plan review catches
+the costly mistakes earliest, and a repository that finds the runs too many says so in a rule.
+
+### 26.7 What was built
+
+- `requester.md`: "When to ask" as 26.2 quotes it; the introduction says the file covers when and how; "Before
+  writing" keeps the gate; the letter's kinds and its commit line; a follow-up's lines under the letter; in the
+  fallback reviewer's section, the same occasions, plans included, a served occasion, and a follow-up that quotes.
+- `reviewer.md`: all required points in the first answer, the commit read, the verdict that waives the follow-up, a
+  follow-up's answer with "Found late". `protocol.md`: "Follow-ups", two-sided.
+- The README's "When the requester asks", with the cost and the way out; a sentence in the 0.1.3 release notes.
+- `TemplatesTests`: the occasions, the bound, the gate, the exception's "when unsure, ask", the letter's kinds and a
+  follow-up's lines pinned in both renders; the served occasion in the fallback's; "Found late" and the first answer
+  in `reviewer.md`; the bound in `protocol.md`. The test fails against the old templates. The guard of 20.6 holds:
+  `reviewer.md` and `protocol.md` render the same with and without the fallback, and the guide without it names none.
+  The test data regenerated with the built tool's `init`.
+- Checked: 467 tests on net8.0 and net10.0; the local Sonar check; `tools/pack.ps1` in full.

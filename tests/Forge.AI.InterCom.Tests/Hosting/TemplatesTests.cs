@@ -188,6 +188,36 @@ public sealed partial class TemplatesTests
         }
     }
 
+    /// <summary>A repository that has just installed the tool has no rule on when to ask (plan, chapter 26): the
+    /// guides name default occasions, which the repository's rules replace occasion by occasion.</summary>
+    [Fact]
+    public void TheGuides_ShouldNameTheDefaultOccasions_AndBoundTheFollowUps()
+    {
+        foreach (var rendered in new[] { Rendered(Templates.Requester), RenderedWithFallback(Templates.Requester) })
+        {
+            var guide = Whitespace().Replace(rendered, " ");
+            guide.ShouldContain("a rule of theirs on an occasion replaces that default, and the others stay");
+            guide.ShouldContain("**A plan**, when it is ready, before the coding starts");
+            guide.ShouldContain("do not leave the mode to send it");
+            guide.ShouldContain("**A finished change**, after your own checks");
+            guide.ShouldContain("At most two follow-ups for a plan or a change, whoever answers them");
+            guide.ShouldContain("a point you did not take that is still held open, go to the person, with both views");
+            guide.ShouldContain("write only when you expect an answer, and say so in the letter");
+            guide.ShouldContain("Every occasion passes the gate (below)");
+            guide.ShouldContain("When unsure, ask; when you skip by this rule, tell the person so in a few words");
+            guide.ShouldContain("plan review | code review | follow-up | question");
+            guide.ShouldContain("quotes each required point in a line, as fixed (how) or not taken (why)");
+        }
+
+        Whitespace().Replace(RenderedWithFallback(Templates.Requester), " ")
+            .ShouldContain("An occasion it served is served");
+        var reviewer = Whitespace().Replace(Rendered(Templates.Reviewer), " ");
+        reviewer.ShouldContain("put all of it in the first answer, and say which commit you read");
+        reviewer.ShouldContain("under a heading \"Found late\"");
+        Whitespace().Replace(Rendered(Templates.Protocol), " ")
+            .ShouldContain("At most two follow-ups for a plan or a change; what is still open after them goes");
+    }
+
     /// <summary>A background command tells only its end, so a receipt that came meanwhile went unseen (plan, chapter
     /// 25): the wait runs under a monitor, the receipt is told, and an expired monitor's wait goes on.</summary>
     [Fact]

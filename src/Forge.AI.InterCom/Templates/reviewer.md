@@ -66,6 +66,14 @@ Each point names the file and the line (`src/…/File.cs:42`), what is wrong or 
 or code where it helps, and the regression case that would catch it. Say what you read from the source, what you
 reproduced, and which measurement is the requester's.
 
+Required is what must change before the plan or the change goes to the person: put all of it in the first answer, and
+say which commit you read. The verdict may say that the fixes need no second look; without that, a follow-up comes.
+
+A follow-up (**Kind:** follow-up) asks whether the required points of an earlier answer are closed. Answer each one,
+closed or still open, and why. Raise a new required point only for what the fix broke, or, under a heading "Found
+late", for a defect you missed before and would not let go to the person. Suggestions may follow; they keep nothing
+open.
+
 ## The lines that need you
 
 - `PROGRESS-SKIPPED … limit reached`: renew the budget, or answer.
