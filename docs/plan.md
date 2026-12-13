@@ -222,6 +222,8 @@ Every time is a finite number of at most 7 days (`watch --minutes` too); `pollMi
 6. Later: the design repository's switch-over.
 7. The first letter of a session waits for the person's word (chapter 22): the requester's guide, and `status` shows
    the reviewer's inbox; release 0.1.1.
+8. A fallback reviewer by default (chapter 23): `init` writes one with the `claude-code` kit, and
+   `--fallback-reviewer` sets or switches it off; release 0.1.2.
 
 After every slice Aurora reviews the code, and Zoltán decides on the continuation.
 
@@ -1133,3 +1135,79 @@ Verdict: the slice can go with two fixes. Taken:
 Her suggestion, taken: a BOM. The normalised hash drops it, so a CRLF script with a BOM was `UNCHANGED`, and `cmd.exe` stumbles on it. `DiskFile` now carries the raw text (a BOM and CR kept) in place of the lone-LF flag, and a CRLF file whose hash is the rendering's but whose raw text is not the rendering with CRLF is written again (a lone LF, a BOM, mixed line ends alike); a change of content keeps the hash rule, so it stays `KEPT`. Her answers: the two new branches of `IsHeld` fit (a denied access reads as held, which opens nothing; a form of its own only when the requester would act differently); the `UPDATED` for a lone LF is meant.
 
 **Verified:** 397 tests on `net8.0` and `net10.0` after a clean build; six mutants caught (the five above, the raw-text check replacing the LF one, and the precedence sentence left out); the trial as above, and with a failing `pending` no Codex starts.
+
+## 23. A fallback reviewer by default (plan, 2026-12-13)
+
+*Status: planned, for the reviewer's review. Zoltán decided on 2026-12-13, all three of the options he was offered:
+"a,b,c is, vigyük default modell névként Fable-t. CodeReview-re szükség van, akkor is, ha külső modell nem elérhető. A
+userek szeretik a kész megoldásokat. Ha meg valami nem tetszik nekik, nekiállnak tweak-elni" ("a, b and c too; let's
+take Fable as the default model name. A code review is needed even when an outside model is not available. Users like
+ready solutions; if something does not suit them, they start tweaking it").*
+
+### 23.1 Why
+
+Chapter 20 left the fallback reviewer off by default: `init` never writes the key, and a repository that names none
+gets no fallback. The repositories that use the tool today set it by hand at their switch-over, so for them the rule
+holds without a separate request, as the maintainer asked (chapter 22). A new repository set up with `init` gets no
+fallback unless someone adds the key by hand, and a request whose reviewer does not answer then goes on without a
+second reading. The question came up while a new repository was being prepared.
+
+### 23.2 The change
+
+- **(b) A default with the `claude-code` kit:** when the settings have no `fallbackReviewer` and the requester's kit is
+  `claude-code`, `init` writes `a Fable subagent, started with Claude Code's Agent tool and model "fable"` (the value
+  the code-review repository uses since its switch-over). With `--requester-kit none` it writes none: the subagent is
+  Claude Code's.
+- **(a) `--fallback-reviewer <text>`:** the value to write instead of the default, with the validation of 20.3 (one
+  line, at most 200 characters, no control character, no template braces), checked before anything is written.
+  `none` writes an empty value: the explicit "no fallback", which a later `init --update` keeps. Like the participant
+  options: the file's value stands; an option against a different value is a wrong call that names the file; the same
+  value passes. It works with `--update` too, as the kit options do.
+- **(c) The default names the model:** Fable. Chapter 20.3 said that a model's or a CLI's name is the receiving
+  repository's choice and lives in its settings file, never in the package; the maintainer decided otherwise for this
+  default. Invariant 1 (no personal name, no consuming project's name) is unchanged: a model's name is neither. A
+  repository that wants another reviewer, or none, says so with the option or in its file.
+- **`init --update` completes the key** like the others (`SETTINGS <path> completed: fallbackReviewer`), so a
+  repository without it gets the default on its next update, and `requester.md` is rendered with the fallback's
+  sections (`UPDATED`). This is the release's change of behaviour: the release notes say it, and how to switch it off
+  (`"fallbackReviewer": ""`, or `--fallback-reviewer none`).
+- **The reading default stays empty** (`Settings.FallbackReviewer`): a file without the key, as the commands read it,
+  still means no fallback; only `init` writes the default. The commands keep doing what the file says.
+- **A file with comments or trailing commas:** as for the other keys, `init` names the key to add by hand, with the
+  value, and stops (18.5).
+
+### 23.3 The README
+
+- The settings table: the default of `fallbackReviewer` ("written by `init` with the `claude-code` kit"; empty: none).
+- `init`'s usage line and its section: the option, and the key it completes.
+- "If the reviewer does not answer": on by default with the `claude-code` kit; how to change it or switch it off.
+- "What it does not do" stays: the tool does not start the fallback reviewer.
+
+### 23.4 Tests
+
+- A new settings file with the `claude-code` kit gets the default; with `--requester-kit none`, no key.
+- `--fallback-reviewer "<text>"` writes the text; `none` writes an empty value; an invalid text is a wrong call, and
+  nothing is written.
+- An existing value stands; the option against a different value is a wrong call; the same value passes; an existing
+  empty value stays empty.
+- `--update` on a repository without the key completes it and renders `requester.md` with the fallback's sections
+  (`UPDATED`); with an empty value the guide stays without them.
+- A file with comments: the key is named for a hand edit, and nothing is written.
+- The usage line and the README name the option.
+
+### 23.5 Version and roll-out
+
+0.1.2: `VersionPrefix`, and `PackageReleaseNotes` with the default, the option and the change of behaviour. The
+repositories that use the tool name the same value already, so their `init --update` reports `SETTINGS … unchanged`,
+and their roll-out is the manifest's line. Before packing, the maintainer checks that the forbidden-word list does not
+hold the default's model name; the pack would stop on it.
+
+### 23.6 Questions for the reviewer
+
+1. Should `--update` complete the key in an existing repository (a change of behaviour on upgrade), or only a first
+   `init`? My recommendation: complete it, as the other keys, and say so in the release notes.
+2. `none` written as an empty value, or a separate switch (`--no-fallback-reviewer`)? My recommendation: `none`, as
+   the kit options name their off.
+3. With `--requester-kit none`, no default: agreed?
+4. Should a generated guide change now that the fallback is on by default? My recommendation: no; the requester's
+   guide already covers a fallback that cannot be started (20.1, "Only a reviewer that can run here").
