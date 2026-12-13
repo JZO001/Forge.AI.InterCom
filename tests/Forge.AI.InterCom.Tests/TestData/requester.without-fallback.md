@@ -86,8 +86,17 @@ Write it in the language the person addresses you in. No password, token or othe
 dotnet forge-intercom send draft.md --wait
 ```
 
-Run it in the background, and act on its last line. On the way it writes `SENT <letter>`, `WAITING <letter>`, then
-`RECEIPT <letter>` and `PROGRESS <letter> until <time>` as they come, and ends with one of:
+Run it under a monitor that hands you each of its lines as it comes: in Claude Code, the Monitor tool, `timeout_ms`
+1800000, with a description such as "Reviewer's answer". Not as a background command, which tells only its
+end: a receipt that comes meanwhile would go unseen. It writes `SENT <letter>` and `WAITING <letter>`, then, as they
+come:
+
+- `RECEIPT <letter>`: Reviewer has the request, and its answer is due within 10 minutes; tell the person
+  so in a few words, without being asked;
+- `PROGRESS <letter> until <time>`: Reviewer is still at it, and its answer is now due by that time; tell the
+  person in a few words.
+
+It ends with one of these; act on it:
 
 - `REPLY <letter>`: the answer is there: read it (below);
 - `NO-RECEIPT …`: no receipt within 2 minutes: Reviewer is not there; go on with your own judgment,
@@ -96,7 +105,11 @@ Run it in the background, and act on its last line. On the way it writes `SENT <
   change, ask the person's review, and say that Reviewer's has not arrived. Work a later answer in when it
   comes.
 
-`wait <letter>` waits for a request sent earlier.
+`wait <letter>` waits for a request sent earlier, under a monitor the same way. A wait can outlast its monitor (Claude
+Code's Monitor stops its command after 30 minutes; with progress letters, an answer may take longer): when the
+monitor ends before one of the last lines above, start `dotnet forge-intercom wait <letter>` under a new one at once.
+It goes on from the letters' publish times and repeats the `RECEIPT` and `PROGRESS` lines it finds: tell the person
+only what is new.
 
 ## Watching
 

@@ -20,7 +20,7 @@
 		<PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
 		<PackageIcon>logo.png</PackageIcon>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
-		<PackageReleaseNotes>A warning when a tool manifest hides this tool: status and init write a MANIFEST-HIDDEN line when, in the worktree or the main checkout, a .config/dotnet-tools.json with &quot;isRoot&quot;: true that does not list forge.ai.intercom hides the entry of the dotnet-tools.json beside it; the README says what to do when dotnet forge-intercom is not found after a successful restore. The pack script's help says that a release leaves -Suffix out.</PackageReleaseNotes>
+		<PackageReleaseNotes>A warning when a tool manifest hides this tool: status and init write a MANIFEST-HIDDEN line when, in the worktree or the main checkout, a .config/dotnet-tools.json with &quot;isRoot&quot;: true that does not list forge.ai.intercom hides the entry of the dotnet-tools.json beside it; the README says what to do when dotnet forge-intercom is not found after a successful restore. The pack script's help says that a release leaves -Suffix out. The requester's guide runs send --wait under a monitor that hands over each line (in Claude Code the Monitor tool), not as a background command that tells only its end, so the receipt is seen and told to the person; a wait that outlasts its monitor goes on with wait &lt;letter&gt;.</PackageReleaseNotes>
 		<PackageProjectUrl>https://github.com/JZO001/Forge.AI.InterCom</PackageProjectUrl>
 		<RepositoryUrl>https://github.com/JZO001/Forge.AI.InterCom</RepositoryUrl>
 		<RepositoryType>git</RepositoryType>

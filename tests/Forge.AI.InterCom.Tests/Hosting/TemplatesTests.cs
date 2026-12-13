@@ -118,6 +118,9 @@ public sealed partial class TemplatesTests
     [GeneratedRegex(@"`([^`\n]+)`")]
     private static partial Regex Backticked();
 
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Whitespace();
+
     [GeneratedRegex(@"^[A-Z][A-Z]+(-[A-Z]+)*$")]
     private static partial Regex Prefix();
 
@@ -182,6 +185,23 @@ public sealed partial class TemplatesTests
         else
         {
             with.ShouldBe(without, "only the requester's guide names the fallback reviewer (plan, chapter 20.1)");
+        }
+    }
+
+    /// <summary>A background command tells only its end, so a receipt that came meanwhile went unseen (plan, chapter
+    /// 25): the wait runs under a monitor, the receipt is told, and an expired monitor's wait goes on.</summary>
+    [Fact]
+    public void TheRequestersGuide_ShouldRunTheWaitUnderAMonitor_AndTellTheReceipt()
+    {
+        foreach (var rendered in new[] { Rendered(Templates.Requester), RenderedWithFallback(Templates.Requester) })
+        {
+            // One line, as a reader takes it: the template's line breaks are no part of what it says.
+            var guide = Whitespace().Replace(rendered, " ");
+            guide.ShouldContain("Run it under a monitor that hands you each of its lines as it comes");
+            guide.ShouldContain("the Monitor tool, `timeout_ms` 1800000");
+            guide.ShouldContain("tell the person so in a few words, without being asked");
+            guide.ShouldContain("start `dotnet forge-intercom wait <letter>` under a new one at once");
+            guide.ShouldNotContain("in the background");
         }
     }
 }

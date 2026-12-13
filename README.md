@@ -663,10 +663,14 @@ expired monitor does not block the new one:
 dotnet forge-intercom watch --minutes 30 --replace
 ```
 
-**A background command** that ends at the outcome: send and wait in one call, and act on its last line:
+**The same kind of monitor for a request:** send and wait in one call. Its `RECEIPT` and `PROGRESS` lines come as they
+happen, and its last line is the outcome; a background command that tells only its end would hide the receipt. When
+the monitor expires first (Claude Code's after 30 minutes, while an answer with progress letters may take longer),
+`wait` goes on from the same letters:
 
 ```bash
 dotnet forge-intercom send draft.md --wait
+dotnet forge-intercom wait 01_requester_to_reviewer.md
 ```
 
 **Before writing:** in a new session, no letter until the person says the reviewer runs, or a receipt or a final
