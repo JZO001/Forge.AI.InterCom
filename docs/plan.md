@@ -611,7 +611,7 @@ The two kits are options: `--requester-kit claude-code|none` and `--reviewer-kit
 1. `init` decides every file first (the cases below); a conflict stops the run before any write, the settings and the mailbox's `README.md` included.
 2. Before the first change it writes the record with a `next` part: the hash every file will have when the run is done (or "deleted"). The `files` part keeps what was true before.
 3. It writes and deletes the files, each atomically (a temporary file beside it and a replacing rename, with the foreign-handle retry of chapter 5).
-4. It writes the record again: `files` becomes `next`, and `next` goes.
+4. It writes the record again: `files` becomes `next`, and `next` goes. A record whose text on the disk is already the final one, as the hash sees it, is not written again (chapter 21).
 
 A run that finds a `next` part, plain `init` too, finishes the interrupted one: a file whose text has the hash of `next` or of `files` is the tool's; one that matches neither, at a path either part names, is kept (`KEPT`), never overwritten: the interrupted run may have written it, and a person changed it since (built so; the independent review, 18.14, found the plan's earlier "foreign, `CONFLICT`" for a path only `next` names, and the code's choice is the safer one). The journal's `files` part carries every hash the run knows (the old record's, and what the old `next` proved), so a run that finishes an interrupted one, and is interrupted itself, forgets nothing. So an interrupted first `init`, and an interrupted `--update` that added a kit file, are finished, not refused. An I/O failure in step 3 leaves a partial result; the last line says so, and the next run finishes it.
 
@@ -970,3 +970,13 @@ Verdict: with two fixes it can go to Zoltán's review; the rendering and `init -
 2. **`NO-REPLY` in the guide** said "no progress letter moved it", but it also comes when the deadline passes with its extensions; now "no answer by the current deadline, including any extensions".
 
 Her suggestion, taken: the letter asks the reviewer to answer in the mailbox, so the guide tells the requester to have the fallback answer directly, in its reply to the call. **Verified:** 372 tests on `net8.0` and `net10.0` after a clean build.
+
+## 21. An unchanged record is not written again (2026-12-13)
+
+*Status: built, for the reviewer's code review. Zoltán asked for it (2026-12-13) after the code-review repository's switch-over; the plan reviewed (letters 04–06 of the new mailbox).*
+
+**Measured** at the switch-over: in a checkout with `core.autocrlf=true` every generated file is CRLF; `init --update` said `UNCHANGED` for each, but wrote the record again with LF. Its content was the same (the same git blob), yet `git status` showed it changed. The cause: step 5 wrote the final record on every run, also when nothing changed and no journal was written.
+
+**The fix:** before the final record is written, `init` looks at the record on the disk (the link check first, the foreign-handle retry, inside the error handling of the record's write), and compares the hash of its normalised text with that of the final text (`InitRecord.Format()`); equal, it is not written. A journal left by this run or by an interrupted one, another version or another kit makes the texts differ, and the record is written as before. The structure check stays `InitRecord.Read`'s; a field-by-field comparison would need rules of its own for the dictionaries and the omitted fields (the reviewer, letter 06). The mailbox's `README.md` needs nothing: it is written only when its normalised text differs.
+
+**Tests:** a record turned into CRLF with a BOM stays byte for byte after an `--update` that changes nothing; a record of another version is written with this version; an `--update` that changes a file leaves no journal; an interrupted run whose files are all in place (each `UNCHANGED`) still drops its journal (the reviewer, letter 06: this catches a later simplification that decides from the count of changes alone). Mutants: the unconditional write (the first test fails), and a write only after changes (the last test and four others fail).

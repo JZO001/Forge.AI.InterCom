@@ -195,6 +195,67 @@ public sealed class InitCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Update_ARecordWithCrlfAndABom_ShouldNotBeWrittenAgain()
+    {
+        // A checkout with core.autocrlf turns the record into CRLF; a run that changes nothing must leave it as it is,
+        // or git shows it changed (measured at the code-review repository's switch-over, 2026-12-13).
+        await InitializedAsync();
+        var text = Read(Record).ReplaceLineEndings("\r\n");
+        File.WriteAllText(RepoPath(Record), text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        var before = File.ReadAllBytes(RepoPath(Record));
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 5 unchanged, 0 kept, 0 removed");
+        File.ReadAllBytes(RepoPath(Record)).ShouldBe(before);
+    }
+
+    [Fact]
+    public async Task Update_ARecordOfAnotherVersion_ShouldBeWrittenWithThisVersion()
+    {
+        await InitializedAsync();
+        var version = JsonNode.Parse(Read(Record))!["tool"]!.GetValue<string>();
+        var record = JsonNode.Parse(Read(Record))!;
+        record["tool"] = "0.0.1";
+        File.WriteAllText(RepoPath(Record), record.ToJsonString());
+
+        (await Init("--update")).ExitCode.ShouldBe(ExitCodes.Done);
+
+        JsonNode.Parse(Read(Record))!["tool"]!.GetValue<string>().ShouldBe(version);
+    }
+
+    [Fact]
+    public async Task Update_ThatChangesAFile_ShouldLeaveNoJournalInTheRecord()
+    {
+        await InitializedAsync();
+        File.Delete(RepoPath(Codex));
+
+        (await Init("--update")).Lines.ShouldContain($"WROTE {Codex}");
+
+        var record = JsonNode.Parse(Read(Record))!;
+        record["next"].ShouldBeNull();
+        record["files"]!.AsObject().Count.ShouldBe(5);
+    }
+
+    [Fact]
+    public async Task AnInterruptedRun_WhoseFilesAreAllInPlace_ShouldStillDropItsJournal()
+    {
+        // The reviewer, letter 06: every file already has its final text, so each one is UNCHANGED, and only the
+        // journal tells the record from the final one; a check on the count of changes alone would keep the journal.
+        await InitializedAsync();
+        var record = JsonNode.Parse(Read(Record))!;
+        record["next"] = record["files"]!.DeepClone();
+        File.WriteAllText(RepoPath(Record), record.ToJsonString());
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        Starting(lines, "UNCHANGED ").Length.ShouldBe(6);
+        JsonNode.Parse(Read(Record))!["next"].ShouldBeNull();
+    }
+
+    [Fact]
     public async Task Update_ADeletedFile_ShouldBeWrittenAgain()
     {
         await InitializedAsync();

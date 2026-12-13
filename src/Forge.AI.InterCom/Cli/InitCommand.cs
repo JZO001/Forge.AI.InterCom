@@ -190,13 +190,17 @@ internal static class InitCommand
                 .ConfigureAwait(false);
             try
             {
-                await WriteRecordFileAsync(recordPath, new InitRecord
+                var final = new InitRecord
                 {
                     Tool = ToolVersion,
                     RequesterKit = requesterKit,
                     ReviewerKit = reviewerKit,
                     Files = files,
-                }, cancellationToken).ConfigureAwait(false);
+                };
+                if (!await RecordOnDiskIsAsync(recordPath, final, cancellationToken).ConfigureAwait(false))
+                {
+                    await WriteRecordFileAsync(recordPath, final, cancellationToken).ConfigureAwait(false);
+                }
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
                                                    or InterComException)
@@ -567,6 +571,18 @@ internal static class InitCommand
                     Line($"UPDATED {path}");
                     return decision.Hash;
             }
+        }
+
+        /// <summary>Whether the record on the disk already holds this text, as the hash sees it (a BOM, CRLF): then
+        /// it is not written again, so a checkout with CRLF does not show the record changed after a run that changed
+        /// nothing. A journal left by this run or an interrupted one, another version or another kit differs, and is
+        /// written.</summary>
+        private async Task<bool> RecordOnDiskIsAsync(string recordPath, InitRecord record,
+            CancellationToken cancellationToken)
+        {
+            GeneratedFiles.CheckNoLink(root, GeneratedFiles.RecordPath);
+            var disk = await GeneratedFiles.LookAsync(recordPath, Stuck, cancellationToken).ConfigureAwait(false);
+            return disk.Kind == DiskKind.File && disk.Hash == GeneratedFiles.Hash(record.Format());
         }
 
         private async Task WriteRecordFileAsync(string recordPath, InitRecord record,
