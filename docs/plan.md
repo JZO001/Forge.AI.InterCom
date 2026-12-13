@@ -986,7 +986,7 @@ Her suggestion, taken: the letter asks the reviewer to answer in the mailbox, so
 
 ## 22. The first letter of a session waits for the person's word (plan, 2026-12-13)
 
-*Status: built (22.13), the reviewer's code review taken (22.14), for her check of the fixes; the plan reviewed (letters 19–21, 22.9; the start script: letters 22–24 and the fallback reviewer, 22.12). Zoltán decided the rule on 2026-12-13 for the code-review repository ("Fable, ha Aurora nem fut" ("Fable, if Aurora is not running")), and asked for it in the package, so that every repository that uses the tool works so without a separate request ("Én azt akartam, hogy a többi solution, ami érintett, szintén így működjön, külön kérés nélkül" ("I wanted the other affected solutions to work the same way, without a separate request")). He also asked for the reviewer's start script in the package (22.10). Release: 0.1.1.*
+*Status: built (22.13), the reviewer's code review taken (22.14) and the fixes checked by her (letters 28–30: "Mehet Zoltán átnézésére" ("it can go to Zoltán's review"); her two wording suggestions taken), for Zoltán's review; the plan reviewed (letters 19–21, 22.9; the start script: letters 22–24 and the fallback reviewer, 22.12). Zoltán decided the rule on 2026-12-13 for the code-review repository ("Fable, ha Aurora nem fut" ("Fable, if Aurora is not running")), and asked for it in the package, so that every repository that uses the tool works so without a separate request ("Én azt akartam, hogy a többi solution, ami érintett, szintén így működjön, külön kérés nélkül" ("I wanted the other affected solutions to work the same way, without a separate request")). He also asked for the reviewer's start script in the package (22.10). Release: 0.1.1.*
 
 ### 22.1 Why
 

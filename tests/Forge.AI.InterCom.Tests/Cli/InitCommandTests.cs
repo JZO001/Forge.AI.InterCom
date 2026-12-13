@@ -1058,6 +1058,7 @@ public sealed class InitCommandTests : IDisposable
         guide.ShouldContain("| the person says Reviewer has stopped | closed | only a new word of the person's |");
         guide.ShouldContain("With the gate open, `INBOX none` stops this");
         guide.ShouldContain("the strongest closure in force decides");
+        guide.ShouldContain("a later `QUIET` that includes a request whose deadline passed after that word\ncloses it again");
         guide.ShouldContain("stays in force until the person opens the gate again, even if a receipt or a reply\narrives");
         guide.ShouldNotContain("then at any time, on any topic");
     }

@@ -27,7 +27,8 @@ acknowledged, also after its CLI's turn has ended.
 What closes it, from the strongest; the strongest closure in force decides. The person's word that
 Reviewer has stopped stays in force until the person opens the gate again, even if a receipt or a reply
 arrives, or `QUIET` clears. After the person's word that Reviewer is back, a `QUIET` over the same expired
-requests does not close the gate again; a request that expires after that word does.
+requests does not close the gate again; a later `QUIET` that includes a request whose deadline passed after that word
+closes it again.
 
 | Event | The gate | Opened again by |
 | --- | --- | --- |

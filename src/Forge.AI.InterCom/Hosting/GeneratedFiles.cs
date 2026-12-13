@@ -251,7 +251,6 @@ internal enum DiskKind
     File,
 }
 
-/// <summary>A path's state on the disk; for a file, the hash and the normalised text.</summary>
 /// <summary>A path's state on the disk: its kind, the hash and the text as normalised, and the raw text as decoded (a
 /// BOM and CR kept), which a file written with fixed line ends is checked against (plan, 22.10).</summary>
 internal sealed record DiskFile(DiskKind Kind, string? Hash, string? Text, string? Raw = null)
