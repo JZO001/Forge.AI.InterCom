@@ -878,7 +878,7 @@ Her suggestions, taken: the package appears in the feed by a rename without over
 
 ## 20. Slice 4b: the requester's fallback reviewer (plan, 2026-12-13)
 
-*Status: built (20.10), in the reviewer's code review; the plan reviewed (letters 125–127, 20.9). Zoltán decided the rule on 2026-12-13 for the code-review repository (its D-129) and asked for it in the package too ("ki tudjuk bővíteni a szabályrendszert, ami a csomagba is belekerül" ("can we extend the rules so that they go into the package too")), before slice 5's switch-over.*
+*Status: built (20.10), the reviewer's code review taken (20.11); the plan reviewed (letters 125–127, 20.9). Zoltán decided the rule on 2026-12-13 for the code-review repository (its D-129) and asked for it in the package too ("ki tudjuk bővíteni a szabályrendszert, ami a csomagba is belekerül" ("can we extend the rules so that they go into the package too")), before slice 5's switch-over.*
 
 ### 20.1 The rule
 
@@ -902,7 +902,7 @@ the requester gives the same letter to a **fallback reviewer** named in the sett
 
 ### 20.3 The setting
 
-`fallbackReviewer` in `forge-intercom.json`: a description of whom to ask and how, e.g. `"a Fable subagent (the Agent tool, model \"fable\")"`. The value is trimmed; empty, only whitespace, or absent (the default): no fallback. At most 200 characters, no control character and no line or paragraph separator (CR, LF, U+0085, U+2028, U+2029: it goes into Markdown), no `{{` or `}}`; anything else is a wrong settings file, as a wrong value of another key is. It is put into the guide once, as it is: a value is never read as a placeholder.
+`fallbackReviewer` in `forge-intercom.json`: a description of whom to ask and how, e.g. `"a Fable subagent (the Agent tool, model \"fable\")"`. A line break anywhere is refused first (CR, LF, U+0085, U+2028, U+2029: a trim would hide one at either end, the reviewer, letter 130), then spaces and tabs at either end are trimmed; empty, only spaces and tabs, or absent (the default): no fallback. At most 200 characters, no control character and no line or paragraph separator (CR, LF, U+0085, U+2028, U+2029: it goes into Markdown), no `{{` or `}}`; anything else is a wrong settings file, as a wrong value of another key is. It is put into the guide once, as it is: a value is never read as a placeholder.
 
 - The name of a model or a CLI is the receiving repository's choice and lives in its settings file, never in the package (invariant 1).
 - **No environment override** (question 20.8, 2): the key only shapes the generated guides, and `init` never renders from the environment (18.5); a `FORGE_INTERCOM_FALLBACK_REVIEWER` would be read by nothing. The convention in `AGENTS.md` becomes, in the reviewer's words (letter 127): "Settings used by the live mailbox commands have a `FORGE_INTERCOM_*` override. Settings used only to generate guides are read from the repository settings file."
@@ -961,3 +961,12 @@ Choices made while building it:
 - **Two mutants first passed** (nesting allowed, inline tags allowed): the broken templates of the test failed for another reason (a close without an open, or the other half of the inline check). Two cases were added: a section inside one of the same key, and an inline open alone on its line; both mutants are caught now.
 
 **Verified:** 365 tests on `net8.0` and `net10.0`, two runs after a clean build; nine mutants caught (the fallback rendered into the reviewer's guide, the key read from the environment, no trimming, separators allowed, inline tags allowed, the dropped branch's placeholders unchecked, nesting allowed, a word changed in the branch without the fallback, tag lines kept); the pack script passes as a local build.
+
+### 20.11 The reviewer's code review (letters 128–130)
+
+Verdict: with two fixes it can go to Zoltán's review; the rendering and `init --update`'s contract are right. Taken:
+
+1. **A line break at either end slipped through the trim:** `"helper\n"`, `"\u2028helper"` and a value of `"\r\n"` alone passed as one line, because `Trim()` ran before the check. Now line breaks are refused on the value as written, and only spaces and tabs are trimmed after; tests for a leading, a trailing and a lone line break, and for padding of spaces and tabs (a mutant that trims first fails six of them).
+2. **`NO-REPLY` in the guide** said "no progress letter moved it", but it also comes when the deadline passes with its extensions; now "no answer by the current deadline, including any extensions".
+
+Her suggestion, taken: the letter asks the reviewer to answer in the mailbox, so the guide tells the requester to have the fallback answer directly, in its reply to the call. **Verified:** 372 tests on `net8.0` and `net10.0` after a clean build.

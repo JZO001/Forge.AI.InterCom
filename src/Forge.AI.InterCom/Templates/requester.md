@@ -71,8 +71,8 @@ Run it in the background, and act on its last line. On the way it writes `SENT <
 {{#fallbackReviewer}}
 - `NO-RECEIPT …`: no receipt within {{receiptWindow}}: {{reviewer.name}} is not there; give the same letter to the
   fallback reviewer (below);
-- `NO-REPLY …`: acknowledged, but no answer by the deadline, and no progress letter moved it: give the same letter to
-  the fallback reviewer (below). Work a later answer of {{reviewer.name}}'s in when it comes.
+- `NO-REPLY …`: acknowledged, but no answer by the current deadline, including any extensions: give the same letter
+  to the fallback reviewer (below). Work a later answer of {{reviewer.name}}'s in when it comes.
 {{/fallbackReviewer}}
 
 `wait <letter>` waits for a request sent earlier.
@@ -88,7 +88,8 @@ alone:
   the checks you ran, and your questions. It sees neither your conversation nor a file you do not name: name the
   repository's instruction files and the files the task needs, and `AI/Forge.AI.InterCom/reviewer.md` for the shape
   of its answer (the verdict; required, suggested, nice to have; the answers to your questions). It only reads the
-  worktree.
+  worktree. The letter asks {{reviewer.name}} to answer in the mailbox: tell the fallback reviewer to answer you
+  directly instead, in its reply to your call.
 - Only a reviewer your environment offers and allows: if it cannot be started, say so to the person, and go on as
   without one (for a plan, with it as it stands; for a finished change, ask the person's review).
 - Its answer does not go into the mailbox: there, every answer is {{reviewer.name}}'s, and the request stays open,

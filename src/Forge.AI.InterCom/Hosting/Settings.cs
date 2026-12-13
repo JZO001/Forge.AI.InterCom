@@ -174,15 +174,11 @@ internal sealed partial record Settings
 
         // The value goes into a Markdown guide on one line, put in as it is (plan, chapter 20.3).
         if (FallbackReviewer.Length > MaxFallbackReviewerLength ||
-            FallbackReviewer.Any(character => char.IsControl(character) ||
-                char.GetUnicodeCategory(character) is UnicodeCategory.LineSeparator
-                    or UnicodeCategory.ParagraphSeparator) ||
+            FallbackReviewer.Any(character => char.IsControl(character) || IsLineBreak(character)) ||
             FallbackReviewer.Contains("{{", StringComparison.Ordinal) ||
             FallbackReviewer.Contains("}}", StringComparison.Ordinal))
         {
-            throw InterComException.WrongCall("fallbackReviewer is not valid: one line, at most " +
-                MaxFallbackReviewerLength.ToString(CultureInfo.InvariantCulture) +
-                " characters, no control character, no '{{' or '}}'.");
+            throw FallbackReviewerNotValid();
         }
 
         if (ReplaceSeconds * 1000 < 2.0 * PollMilliseconds)
@@ -227,9 +223,30 @@ internal sealed partial record Settings
             ReplaceSeconds = content.ReplaceSeconds ?? defaults.ReplaceSeconds,
             StuckSeconds = content.StuckSeconds ?? defaults.StuckSeconds,
             ProgressLimit = content.ProgressLimit ?? defaults.ProgressLimit,
-            FallbackReviewer = content.FallbackReviewer?.Trim() ?? defaults.FallbackReviewer,
+            FallbackReviewer = FallbackReviewerOf(content.FallbackReviewer) ?? defaults.FallbackReviewer,
         };
     }
+
+    /// <summary>The fallback reviewer as written, line breaks refused before the padding of spaces and tabs is
+    /// trimmed: a trim would hide a leading or trailing one (the reviewer, letter 130).</summary>
+    private static string? FallbackReviewerOf(string? value)
+    {
+        if (value is not null && value.Any(IsLineBreak))
+        {
+            throw FallbackReviewerNotValid();
+        }
+
+        return value?.Trim(' ', '\t');
+    }
+
+    private static bool IsLineBreak(char character) =>
+        character is '\r' or '\n' or '\u0085' ||
+        char.GetUnicodeCategory(character) is UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
+
+    private static InterComException FallbackReviewerNotValid() =>
+        InterComException.WrongCall("fallbackReviewer is not valid: one line, at most " +
+            MaxFallbackReviewerLength.ToString(CultureInfo.InvariantCulture) +
+            " characters, no control character, no '{{' or '}}'.");
 
     private static double Number(Func<string, string?> environment, string name, double fallback)
     {

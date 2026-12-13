@@ -168,9 +168,19 @@ public sealed class SettingsTests : IDisposable
         Settings.Load(file, Environment([])).FallbackReviewer.ShouldBe("");
     }
 
+    [Fact]
+    public void AFallbackReviewerPaddedWithSpacesAndTabs_ShouldBeTrimmed()
+    {
+        var file = _temp.WriteFile("forge-intercom.json", """{ "fallbackReviewer": " \t a helper\t " }""");
+
+        Settings.Load(file, Environment([])).FallbackReviewer.ShouldBe("a helper");
+    }
+
     public static TheoryData<string> WrongFallbackReviewers =>
     [
         "a\rb", "a\nb", "a\u0085b", "a\u2028b", "a\u2029b", "a\tb", "a {{b", "a }} b",
+        // A line break at either end, or alone, which a trim would hide (the reviewer, letter 130).
+        "helper\n", "\nhelper", "\r\n", "\u2028helper", "helper\u0085", " helper\u2029 ",
         new string('x', Settings.MaxFallbackReviewerLength + 1),
     ];
 

@@ -391,7 +391,7 @@ optional. A `FORGE_INTERCOM_*` environment variable overrides each one the comma
 | `settleSeconds` | 3 | `FORGE_INTERCOM_SETTLE_SECONDS` | How long an unmarked letter must stay unchanged before `watch` or `inbox` reports it. 0 is allowed. |
 | `replaceSeconds` | 10 | `FORGE_INTERCOM_REPLACE_SECONDS` | How long `--replace` waits for the running watcher to go. At least two polls. |
 | `stuckSeconds` | 30 | `FORGE_INTERCOM_STUCK_SECONDS` | How long a blocked lock or an unreadable letter may last before `MAILBOX-ERROR`. |
-| `fallbackReviewer` | empty: none | — | Whom the requester asks when the reviewer does not answer (see [If the reviewer does not answer](#if-the-reviewer-does-not-answer)), as its guide names it, e.g. a subagent of the requester's CLI. One line, at most 200 characters, trimmed. Only the generated `requester.md` uses it: after setting or removing it, run `init --update`. |
+| `fallbackReviewer` | empty: none | — | Whom the requester asks when the reviewer does not answer (see [If the reviewer does not answer](#if-the-reviewer-does-not-answer)), as its guide names it, e.g. a subagent of the requester's CLI. One line, at most 200 characters; spaces and tabs at either end are trimmed, a line break anywhere is refused. Only the generated `requester.md` uses it: after setting or removing it, run `init --update`. |
 
 The rules:
 - Numbers use a dot for decimals, whatever the machine's culture.
