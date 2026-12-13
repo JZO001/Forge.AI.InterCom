@@ -1,0 +1,27 @@
+is_global = true
+
+# The local Sonar check (build/SonarLocal.props). SonarAnalyzer.CSharp turns on the "Sonar way" rules by default - all
+# but these nine, which take a parameter and stay off in the package until they are given one. The "Sonar way" profile
+# runs them with their default parameters, which is what an analyzer turned on without a SonarLint.xml uses - S3776
+# among them, a cognitive complexity of 15. Measured on 2026-12-13: the 477 rule descriptors of 10.38.0.16364, the
+# version build/SonarLocal.props references, loaded by reflection; these nine carry the SonarWay tag with
+# IsEnabledByDefault false. Read them again when that version moves.
+
+# Methods should not have too many parameters
+dotnet_diagnostic.S107.severity = warning
+# Inheritance tree of classes should not be too deep
+dotnet_diagnostic.S110.severity = warning
+# String literals should not be duplicated
+dotnet_diagnostic.S1192.severity = warning
+# "switch" statements with many "case" clauses should have only one statement
+dotnet_diagnostic.S1479.severity = warning
+# Enumeration types should comply with a naming convention
+dotnet_diagnostic.S2342.severity = warning
+# Types and methods should not have too many generic parameters
+dotnet_diagnostic.S2436.severity = warning
+# Cognitive Complexity of methods should not be too high
+dotnet_diagnostic.S3776.severity = warning
+# The code block contains too many logging calls
+dotnet_diagnostic.S6664.severity = warning
+# Logger field or property name should comply with a naming convention
+dotnet_diagnostic.S6669.severity = warning

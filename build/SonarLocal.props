@@ -1,0 +1,61 @@
+<Project>
+
+  <!--
+    THE LOCAL SONAR CHECK (build/SonarLocal.ps1, /check.sonar.local), taken over from the maintainer's other
+    repositories on 2026-12-13.
+
+    Imported by the root Directory.Build.props only for a build run with -p:SonarLocal=true, so no ordinary build, no
+    IDE build and no pack sees any of it.
+
+    It runs the analyzer SonarCloud and SonarQube run - SonarAnalyzer.CSharp, the "Sonar way" rules - during a plain
+    build, and has every project write what it reports into a SARIF log that the script reads. The package is under the
+    Sonar Source-Available License v1.0, not MIT/Apache/BSD: approved by the maintainer for this use alone on
+    2026-12-13, because only this switch on a developer machine references it, and it reaches no build output and no
+    package (AGENTS.md, "Conventions"). Keep its version recent, as the rules move with every Sonar release; when it
+    moves, read the rules it leaves off again (build/SonarLocal.globalconfig).
+
+    The build goes to .sonarlocal/ at the repository root - its own obj and bin per project - so switching the check on
+    and off keeps the ordinary build's incremental state, and a second check only compiles what changed. The folder is
+    outside every project directory, so no project's default globs pick up what is generated there, and it is
+    git-ignored.
+  -->
+
+  <PropertyGroup>
+    <SonarLocalRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)..', '.sonarlocal'))</SonarLocalRoot>
+    <BaseIntermediateOutputPath>$(SonarLocalRoot)obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(SonarLocalRoot)bin\$(MSBuildProjectName)\</BaseOutputPath>
+
+    <!--
+      The SDK leaves the build's own folders out of a project's default globs - which are the ones above now, so the
+      ordinary build's obj and bin would be compiled in: their generated AssemblyInfo files make every attribute a
+      duplicate (CS0579, measured where the check came from).
+    -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+
+    <!--
+      Directory.Build.props makes every warning an error, so the first Sonar finding would fail this build and nothing
+      would be reported. The check lists the findings instead; the ordinary build stays the gate for the compiler's and
+      the .NET analyzers' warnings.
+    -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+
+    <!-- Sonar leaves the test projects out of its analysis, and so does the check. -->
+    <SonarLocalAnalyzed Condition="!$(MSBuildProjectDirectory.Replace('\', '/').Contains('/tests/'))">true</SonarLocalAnalyzed>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(SonarLocalAnalyzed)' == 'true'">
+    <!-- One log per project and target framework; the script reads every one of them. -->
+    <ErrorLog>$(SonarLocalRoot)sarif\$(MSBuildProjectName)$(TargetFramework).sarif,version=2.1</ErrorLog>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(SonarLocalAnalyzed)' == 'true'">
+    <PackageReference Include="SonarAnalyzer.CSharp" Version="10.38.0.16364" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers" />
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)SonarLocal.globalconfig" />
+  </ItemGroup>
+
+  <!-- The compiler writes the log but does not create its folder (CS0016). -->
+  <Target Name="_SonarLocalCreateLogFolder" BeforeTargets="CoreCompile" Condition="'$(SonarLocalAnalyzed)' == 'true'">
+    <MakeDir Directories="$(SonarLocalRoot)sarif" />
+  </Target>
+
+</Project>
