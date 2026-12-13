@@ -63,6 +63,7 @@ tool makes the exchange reliable:
 - [Several repositories on one machine](#several-repositories-on-one-machine)
 - [Testing with a scratch mailbox](#testing-with-a-scratch-mailbox)
 - [Running the reviewer](#running-the-reviewer)
+- [After a restart](#after-a-restart)
 - [Roadmap](#roadmap)
 - [What it does not do](#what-it-does-not-do)
 - [Keywords](#keywords)
@@ -731,6 +732,29 @@ The reviewer is usually an AI CLI's turn (for example Codex CLI) with no backgro
    `read --as <reviewer id> <letter>`).
 
 The receipt and the reply are always the model's: the inbox only reports requests and sends the progress letters.
+
+## After a restart
+
+The letters stay in the mailbox, and the protocol's state is computed from them, so a restart of the machine or of an
+AI CLI loses nothing; only the two watchers must be started again, the reviewer's first. Open both AI CLIs in the
+repository's main checkout.
+
+1. **The reviewer** (for example a Codex CLI turn): ask it to start the review watch for the requester's letters.
+   With the `codex` kit it follows `AI/Forge.AI.InterCom/codex.md`: it checks the local tool, runs `pending`, which
+   finds the requests still open, starts `inbox` in the active turn, and says when its `WATCHING` line names the
+   expected mailbox. If an inbox from before the restart still runs, tell the new turn that nobody reads that one's
+   output: it can then identify the instance and take it over with `inbox --replace`.
+2. **The requester** (for example Claude Code): run `/forge-intercom.watch` (the `claude-code` kit), or ask for the
+   watch. It runs `dotnet forge-intercom watch --minutes 30 --replace` under the Monitor and starts it again at every
+   expiry; `--replace` takes over a watcher left from before the restart. Its first lines report the reviewer's
+   letters still unread (`NEW`).
+3. **Before the first new letter:** `status` lists the unread letters and the open requests; a `wait` the restart cut
+   off resumes on the same clock with `dotnet forge-intercom wait <request>`. Send nothing before the reviewer's
+   watcher runs: a request it does not see within the receipt window ends in `NO-RECEIPT`.
+4. **A new machine, or a cleared package cache:** `dotnet tool restore` in the repository brings the pinned version
+   back.
+5. **A check:** ask the requester for a short letter. `RECEIPT` and `REPLY` from its `send --wait`, and `NEW` from its
+   watch, show that both directions work.
 
 ## Roadmap
 
