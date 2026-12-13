@@ -110,6 +110,7 @@ one matches, read it.
   - `src/Forge.AI.InterCom/Cli`: the command line and the commands;
   - `src/Forge.AI.InterCom/Templates`: what `init` renders, embedded in the tool; English, and no name in them, only
     placeholders (invariant 1); `TemplatesTests` guards their placeholders, commands and output prefixes;
+  - `tools/pack.ps1`: packs the tool, checks the package and tries it installed, in a scratch folder (plan, 19.5);
   - `tests/Forge.AI.InterCom.Tests`: the same folders.
 - **Tests:**
   - xUnit 2 and Shouldly; test names read as sentences (`Subject_WhenCondition_ShouldOutcome`);
@@ -123,8 +124,19 @@ one matches, read it.
   - for a change to a protocol rule, a mutation check: break the rule on purpose, see a test fail, restore the file
     from a copy;
   - for a change to the watcher or the mailbox, a run of the built tool as real processes, with
-    `FORGE_INTERCOM_MAILBOX` or `FORGE_INTERCOM_MAILBOX_ROOT` pointing at a temporary folder.
-- **Release:** slice 4 of the plan settles the packaging; the maintainer publishes.
+    `FORGE_INTERCOM_MAILBOX` or `FORGE_INTERCOM_MAILBOX_ROOT` pointing at a temporary folder;
+  - for a change to the package (the project file, what it packs, the README), `pwsh tools/pack.ps1 -Suffix local.<n>
+    -Output <a temporary folder>`.
+- **Versions:** a release is `VersionPrefix` alone (`0.1.0`); a local build is `0.1.0-local.<n>`, never a release's
+  number: the package folder and the resolver cache of `dotnet tool` keep the first package of a version (plan, 19.3).
+  A trial runs with its own `NUGET_PACKAGES` and `DOTNET_CLI_HOME`, as `tools/pack.ps1` does.
+- **Release:**
+  1. Raise `VersionPrefix` and `PackageReleaseNotes` in `src/Forge.AI.InterCom/Forge.AI.InterCom.csproj`, unless the
+     version was never published, and commit.
+  2. Set `FORGE_INTERCOM_FORBIDDEN_WORDS` to the names that must not ship (the maintainer's list; never written into
+     this repository), and run `pwsh tools/pack.ps1` from a clean worktree. It stops on the first failed check, and
+     only then puts the package into the main checkout's `artifacts/`, never over an existing one.
+  3. The maintainer publishes it from there, and tags the commit.
 
 ## Keeping this file current
 

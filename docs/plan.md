@@ -763,7 +763,7 @@ Decided by Claude on Zoltán's handover (18, status line), after this review.
 
 ## 19. Slice 4: the packaging, the local package source and the README (plan, 2026-12-13)
 
-*Status: plan, reviewed (letters 116–118, 19.9) and decided (19.8). Zoltán started it on 2026-12-13 ("folytasd kérlek" ("please go on"), after slice 3's guards were merged).*
+*Status: built (19.10), in the reviewer's code review; the plan reviewed (letters 116–118, 19.9) and decided (19.8). Zoltán started it on 2026-12-13 ("folytasd kérlek" ("please go on"), after slice 3's guards were merged).*
 
 ### 19.1 Scope
 
@@ -846,3 +846,17 @@ Verdict: the direction can go. Her required points, taken into 19.5:
 3. **The name check is required for a release,** never prints the list, covers the nuspec and every text entry, and the pdb's Source Link record; the CodeView path is checked on its own, since that is where the trial package carried the worktree's path (steps 3 and 4).
 
 Her answers: the Codex turn runs as the same user, with the same global packages folder (`C:\Users\…\.nuget\packages`) and no `NUGET_PACKAGES` or `DOTNET_CLI_HOME` override, so it shares the cache with a console started the same way; slice 5 still names the feed for `dotnet tool restore` (19.4). The XML documentation out and the path-mapped pdb in: agreed. The targets: record which asset and runtime ran; a forced run of the `net8.0` asset on a new runtime is a compatibility check, while the automatic roll-forward without an 8.0 runtime needs a separate host set, and an installation with the 8.0 SDK if the README promises it (step 8). Her suggestions, taken: the package reaches the output only after every check, never overwriting; the clean-tree check counts untracked files and the nuspec's commit must be `HEAD`; the suffix's shape is checked; each step names its SDK, asset and feed; the README's commands say what to do when the local feed is missing.
+
+### 19.10 What was built, and what it measured
+
+`e7c44fe`: the project file (`VersionPrefix`, the project and repository URLs, `RepositoryType`, release notes, `PublishDocumentationFile` off) and `tools/pack.ps1`, as 19.5 describes it; then the README (status, installation, upgrading, from a folder, requirements, roadmap) and `AGENTS.md` (the script in the layout and the checks before a hand-over, the versions, the release steps).
+
+Choices made while building it:
+
+- **The package's metadata is the invariant's exception in the name check too:** the nuspec's `authors`, `owners` and `copyright`, and the core properties' `dc:creator`, are left out of the scan, as `Directory.Build.props` is the exception in invariant 1. Everything else in every entry is scanned, the core properties included.
+- **The asset and the runtime that ran** are read from the running `inbox`: the tool process is found among the processes the script started by its command line (the dll's path), and the runtime by the folder of its `coreclr.dll` module. A managed dll is not a module the system lists, so the command line is the reliable sign.
+- **Removing a variable:** PowerShell passes `$null` to a .NET string parameter as an empty string, so `SetEnvironmentVariable(name, $null)` left the trial's times set, empty, and the next target's `init` stopped on `FORGE_INTERCOM_RECEIPT_SECONDS=''`; the script removes a variable with `[NullString]::Value`.
+
+**Measured** (2026-12-13, 23 s a run): the .NET 11 SDK ran `tools/net10.0/any` on runtime 10.0.16; the 8.0.428 SDK ran `tools/net8.0/any` on 8.0.34; on the scratch host with runtime 11.0.1 alone the `net8.0` asset rolled forward from 8.0.0 to 11.0.1 (the host's trace says so). The user's resolver cache, global packages folder and Documents stayed untouched. A release run (no suffix, a clean tree, the forbidden words set) passed into a scratch folder.
+
+**Verified:** 334 tests on `net8.0` and `net10.0`; the script's own mutation checks (19.7) all stopped it at their step with the output untouched: a release without the word list, a release with an untracked file, the XML documentation back in, a pack without `ContinuousIntegrationBuild` (the CodeView path), a forbidden word in a template, in a C# constant, and in the README (any case), and a package of the same name already in the output.

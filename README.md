@@ -34,9 +34,9 @@ tool makes the exchange reliable:
   best;
 - the times and numbers are the same whatever the machine's culture, and the output is UTF-8.
 
-> **Status: in development (0.1.0).** Both sides work and are tested: the requester's `send`, `wait`, `watch`,
+> **Status: 0.1.0, the first release.** Both sides work and are tested: the requester's `send`, `wait`, `watch`,
 > `status`, `read` and `next`, the reviewer's `respond`, `inbox` and `pending`, and `init`, which sets a repository
-> up. The release on nuget.org follows; see [Roadmap](#roadmap).
+> up. What comes next: see [Roadmap](#roadmap).
 
 ---
 
@@ -124,40 +124,54 @@ Forge.AI.InterCom is designed for developers who want to:
 
 ## Installation
 
-The tool is not on nuget.org yet. Until it is, pack it from this repository and install it from the folder:
+As a **local tool** of a repository (recommended: the version is pinned in the repository's
+`.config/dotnet-tools.json`, and `dotnet tool restore` brings it into every clone and worktree):
 
 ```bash
-dotnet pack src/Forge.AI.InterCom/Forge.AI.InterCom.csproj -c Release   # writes artifacts/Forge.AI.InterCom.0.1.0.nupkg
-```
-
-As a **local tool** of a repository (recommended: the version is pinned in the repository):
-
-```bash
-dotnet new tool-manifest                                    # once per repository: dotnet-tools.json
-dotnet tool install Forge.AI.InterCom --add-source <path to artifacts>
+dotnet new tool-manifest              # once per repository
+dotnet tool install Forge.AI.InterCom
 dotnet forge-intercom help
 ```
 
 As a **global tool**:
 
 ```bash
-dotnet tool install --global Forge.AI.InterCom --add-source <path to artifacts>
+dotnet tool install --global Forge.AI.InterCom
 forge-intercom help
 ```
 
-Once the package is on nuget.org, drop `--add-source`. The examples below use the local tool's form,
-`dotnet forge-intercom`.
+The examples below use the local tool's form, `dotnet forge-intercom`.
 
 Then set the repository up, from its root: `dotnet forge-intercom init` writes the settings, the guides for both
 sides and the CLI kits, and prints the line each CLI's instruction file needs (see
 [Setting a repository up](#setting-a-repository-up-init)).
+
+**Upgrading:** `dotnet tool update Forge.AI.InterCom`, then `dotnet forge-intercom init --update`, which renews the
+generated files and keeps, and names, any you changed by hand.
+
+**From a folder:** a build of your own, or a version that is not on nuget.org, installs from the folder that holds its
+package, and restores from it in a new clone or worktree:
+
+```bash
+dotnet pack src/Forge.AI.InterCom/Forge.AI.InterCom.csproj -c Release -p:VersionSuffix=local.1
+dotnet tool install Forge.AI.InterCom --version 0.1.0-local.1 --add-source <folder>
+dotnet tool restore --add-source <folder>
+```
+
+- Give every build of your own a version of its own (`local.1`, `local.2`, …): NuGet's global packages folder and the
+  resolver cache of `dotnet tool` keep the first package they saw of a version, so a repacked `0.1.0` would go on
+  running the old one.
+- A version that is only in a folder restores without `--add-source` only while the global packages folder still
+  holds it. After `dotnet nuget locals global-packages --clear`, restore it with `--add-source` again; if the folder
+  is gone too, pack it again, or move to a published version (`dotnet tool update Forge.AI.InterCom`).
 
 ## Requirements
 
 | | |
 | --- | --- |
 | **Target frameworks** | `net8.0`, `net10.0`, with `RollForward=Major`: the tool also runs on a machine that has only a newer runtime. |
-| **Runtime** | The .NET Runtime 8 or later. |
+| **SDK** | The .NET SDK 8 or later, to install and restore the tool (`dotnet tool`). With the 8 SDK it runs the `net8.0` build, with a newer SDK the `net10.0` build (measured). |
+| **Runtime** | The .NET Runtime 8 or later. The `net8.0` build also runs where the only runtime is a newer major version (measured on .NET 11). |
 | **Dependencies** | None at run time: the command line is read by hand, JSON by `System.Text.Json`. |
 | **Operating system** | Windows, where it is measured. On Linux and macOS the exclusive file handle is an advisory lock and a rename behaves differently: it may work, but it is not tested there. |
 | **File system** | A local folder that both agents can read and write. One machine: the lock and the clock are shared only there (see [What it does not do](#what-it-does-not-do)). |
@@ -703,7 +717,9 @@ The receipt and the reply are always the model's: the inbox only reports request
 
 ## Roadmap
 
-1. **The package on nuget.org.**
+1. **Linux and macOS:** measured and tested; today only Windows is (see [Requirements](#requirements)).
+2. **Waking a closed reviewer turn:** today the reviewer's turn must be running to read its `inbox` (see
+   [Running the reviewer](#running-the-reviewer)); starting it when a request comes would be a separate integration.
 
 ## What it does not do
 
