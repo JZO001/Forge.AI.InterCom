@@ -464,7 +464,30 @@ public sealed class RequesterCommandTests : IDisposable
     private void HidingManifests()
     {
         _temp.WriteFile("work/.config/dotnet-tools.json", """{ "version": 1, "isRoot": true, "tools": {} }""");
-        _temp.WriteFile("work/dotnet-tools.json", """{ "isRoot": true, "tools": { "forge.ai.intercom": {} } }""");
+        _temp.WriteFile("work/dotnet-tools.json", RootManifest);
+    }
+
+    private const string RootManifest =
+        """{ "isRoot": true, "tools": { "forge.ai.intercom": { "version": "0.1.3", "commands": [ "x" ] } } }""";
+
+    /// <summary>
+    /// A manifest JsonDocument accepts with a property name it cannot decode, a lone surrogate, is one the SDK stops on
+    /// too: the look gives no line, and the regular lines and the exit code stay (the reviewer, letter 66).
+    /// </summary>
+    [Fact]
+    public async Task Status_WhenAConfigManifestHasANameThatCannotBeDecoded_ShouldKeepItsLines()
+    {
+        _temp.WriteFile("work/.config/dotnet-tools.json",
+            """{ "version": 1, "isRoot": true, "tools": { "\uD800": { "version": "1.0.0", "commands": [ "x" ] } } }""");
+        _temp.WriteFile("work/dotnet-tools.json", RootManifest);
+
+        var (code, lines) = await _tool.RunAsync("status");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines[0].ShouldStartWith("MAILBOX ");
+        lines[1].ShouldBe("WATCH none");
+        lines[2].ShouldBe("INBOX none");
+        lines.ShouldNotContain(line => line.StartsWith("MANIFEST-HIDDEN ", StringComparison.Ordinal));
     }
 
     /// <summary>A tool manifest that hides this tool's entry gets its line after the inbox's, and the call stays a

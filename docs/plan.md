@@ -1372,3 +1372,38 @@ in the output table, with exit code 0.
 - Checked: 439 tests on net8.0 and net10.0 (22 new); eight mutants caught (lenient JSON, `isRoot` in any case, the id
   compared in its case, no main checkout, no dedupe, no catch around the look, `isRoot` ignored, the root manifest not
   required).
+
+### 24.7 The reviewer's code review (letters 64–66)
+
+Verdict: the pack script's help, the line's text and the README's install command are right; two required points on
+the manifest reader, both taken:
+
+- **A name that cannot be decoded:** `JsonDocument` accepts `{"isRoot":true,"tools":{"\uD800":{}}}`, but reading the
+  property's name throws `InvalidOperationException` (a lone surrogate), which no filter caught, so `status` failed.
+  The reader catches it at the JSON's edge; a `status` test with a valid root manifest beside it keeps exit code 0,
+  the regular lines and no `MANIFEST-HIDDEN`.
+- **A present `tools` of a wrong shape, and its entries:** measured on SDK 11.0.101 with `dotnet tool list --local`
+  (exit code 1 for each), the SDK stops on `tools` as an array or null; on an entry that is no object (an unhandled
+  exception), empty, without `version` or with a number for it, without `commands`, with none (`[]` reads as
+  missing), a string, or a number in it; on `rollForward` as a string; on a name with a lone surrogate; and on the
+  manifest itself without `isRoot` ("Missing 'isRoot' entry") or with null, and with `version` 0, 2, a string or
+  null. It reads a manifest without `version` or `tools`, a prerelease version, `rollForward` false, an id it does not
+  check here (`a b`), and two ids that differ in case. The reader follows that: `isRoot` required, true or false;
+  `version` the number 1 when given; `tools` an object when given; every entry an object with a `version` string, a
+  non-empty `commands` array of strings and `rollForward` true or false when given; every name decoded, also after
+  the tool's own entry. A version's text is not parsed as a NuGet version: that would need a new dependency, and the
+  SDK names such an entry itself.
+
+Her suggestions: the two checkouts are compared in any case on Windows and macOS, whose file systems ignore case by
+default, and in their case elsewhere (taken, with macOS added). Escaping CR and LF in the line's paths is not taken: no
+other line of the tool escapes a path, and a folder name with a line break is no case the tool supports elsewhere.
+Her answers: the list of swallowed exceptions is right, the missing one was the name's decoding, handled in the
+reader; the README's `--tool-manifest` command is right (she ran it from a local feed on SDK 11.0.101, isolated); with
+`--version` the root manifest's version can be kept, and the README now says so; nothing else blocks the release. The
+README also says that a manifest `dotnet` stops on itself gets no `MANIFEST-HIDDEN` line.
+
+Checked: 464 tests on net8.0 and net10.0 (25 new); eight mutants of the reader caught (no catch for the name's
+decoding, a `tools` of another shape read as listing nothing, the entries not checked, the names after the tool's own
+entry not decoded, `isRoot` not required, `version` not checked, an empty `commands` taken, `rollForward` not checked);
+the first `isRoot` mutant lived until a root manifest without `isRoot` got its test row. The case-sensitive path
+comparison runs only off Windows and macOS, and is not tested here.

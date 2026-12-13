@@ -65,8 +65,14 @@ internal static class MailboxLocator
         }
 
         main = Path.TrimEndingDirectorySeparator(Path.GetFullPath(main));
-        return string.Equals(top, main, StringComparison.OrdinalIgnoreCase) ? [top] : [top, main];
+        return string.Equals(top, main, PathComparison) ? [top] : [top, main];
     }
+
+    // Windows and macOS file systems ignore case by default; elsewhere two folders may differ only in it (the
+    // reviewer, letter 66).
+    private static StringComparison PathComparison =>
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
 
     /// <summary>Resolves the mailbox's path.</summary>
     public static MailboxLocation Resolve(ToolContext context, string? settingsFile, Settings settings)

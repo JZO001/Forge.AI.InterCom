@@ -1123,8 +1123,8 @@ public sealed class InitCommandTests : IDisposable
     {
         Directory.CreateDirectory(RepoPath(".config"));
         File.WriteAllText(RepoPath(".config/dotnet-tools.json"), """{ "version": 1, "isRoot": true, "tools": {} }""");
-        File.WriteAllText(
-            RepoPath("dotnet-tools.json"), """{ "isRoot": true, "tools": { "forge.ai.intercom": {} } }""");
+        File.WriteAllText(RepoPath("dotnet-tools.json"),
+            """{ "isRoot": true, "tools": { "forge.ai.intercom": { "version": "0.1.3", "commands": [ "x" ] } } }""");
 
         var (code, lines) = await Init();
 
