@@ -50,21 +50,6 @@ internal static class GeneratedFiles
     public static string WithLineEnds(string path, string text) =>
         IsCrlf(path) ? text.Replace("\n", "\r\n", StringComparison.Ordinal) : text;
 
-    /// <summary>Whether a raw text has a line end without its CR.</summary>
-    private static bool HasLoneLf(string raw)
-    {
-        for (var index = raw.IndexOf('\n', StringComparison.Ordinal); index >= 0;
-             index = raw.IndexOf('\n', index + 1))
-        {
-            if (index == 0 || raw[index - 1] != '\r')
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     /// <summary>The files of the chosen kits.</summary>
     public static IEnumerable<GeneratedFile> For(string requesterKit, string reviewerKit) =>
         All.Where(file => file.Kit is null || file.Kit == requesterKit || file.Kit == reviewerKit);
@@ -138,7 +123,7 @@ internal static class GeneratedFiles
         {
             var raw = StrictUtf8.GetString(bytes);
             var text = Normalise(raw);
-            return new DiskFile(DiskKind.File, Hash(text), text, HasLoneLf(raw));
+            return new DiskFile(DiskKind.File, Hash(text), text, raw);
         }
         catch (DecoderFallbackException)
         {
@@ -267,9 +252,9 @@ internal enum DiskKind
 }
 
 /// <summary>A path's state on the disk; for a file, the hash and the normalised text.</summary>
-/// <summary>A path's state on the disk; <see cref="LoneLf"/>: the raw text has a line end without its CR, which the
-/// normalised hash does not see (plan, 22.10).</summary>
-internal sealed record DiskFile(DiskKind Kind, string? Hash, string? Text, bool LoneLf = false)
+/// <summary>A path's state on the disk: its kind, the hash and the text as normalised, and the raw text as decoded (a
+/// BOM and CR kept), which a file written with fixed line ends is checked against (plan, 22.10).</summary>
+internal sealed record DiskFile(DiskKind Kind, string? Hash, string? Text, string? Raw = null)
 {
     public static DiskFile Absent { get; } = new(DiskKind.Absent, null, null);
 

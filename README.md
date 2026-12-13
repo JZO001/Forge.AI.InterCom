@@ -459,7 +459,8 @@ chosen kit: `ADD-LINE AGENTS.md: …` for Codex, `ADD-LINE CLAUDE.md: …` for C
 - a file changed by hand is kept and named every time (`KEPT … changed by hand`); delete it to take the new version;
 - a deleted file is written again; a kit set to `none` loses its file (`REMOVED`), unless it was changed by hand;
 - the hash ignores a BOM and CRLF line ends, so a checkout with `core.autocrlf` is not a change; the start script,
-  which `cmd.exe` needs with CRLF, is written again when a checkout turned its line ends into LF (`UPDATED`).
+  which `cmd.exe` needs with CRLF and without a BOM, is written again when a checkout turned its line ends into LF or
+  an editor added a BOM (`UPDATED`).
 
 **Safe by design:**
 - every file is decided before anything is written: a file in the way that `init` did not write (`CONFLICT`) stops
@@ -725,9 +726,9 @@ manual clock, and no test touches the Documents folder.
 The reviewer is usually an AI CLI's turn (for example Codex CLI) with no background monitor.
 
 **On Windows, the start script.** With the `codex` kit, `init` writes `start_codex_intercom.bat` into the
-repository's root. It asks the tool for the mailbox (the `MAILBOX` line of `pending`, run in the script's folder; when
-`pending` fails, it prints the tool's lines and stops), and starts Codex CLI in the repository with a restricted
-sandbox (`--sandbox workspace-write`), the mailbox as an extra writable root (`--add-dir`), no approval prompts, and a
+repository's root. In one PowerShell call it asks the tool for the mailbox (the `MAILBOX` line of `pending`, run in
+the script's folder; when `pending` fails, it prints the tool's lines and stops) and starts Codex CLI with it, so the
+path never passes through the console's code page; Codex runs in the repository with a restricted sandbox (`--sandbox workspace-write`), the mailbox as an extra writable root (`--add-dir`), no approval prompts, and a
 first instruction to read `AI/Forge.AI.InterCom/codex.md` and start the review watch. Run the tool's `dotnet tool
 restore` before it: the sandbox has no network. The script is written with CRLF line ends; to keep them in git, add
 `*.bat text eol=crlf` to `.gitattributes`. A script you changed (your own options) is `KEPT` by `init --update`. There

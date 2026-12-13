@@ -986,7 +986,8 @@ public sealed class InitCommandTests : IDisposable
         text.ShouldContain("Read AI/Forge.AI.InterCom/codex.md");
         text.ShouldContain("$code = $LASTEXITCODE");
         text.ShouldContain("--sandbox workspace-write");
-        text.ShouldContain("--add-dir \"%INTERCOM_MAILBOX%\"");
+        text.ShouldContain("--add-dir $mailbox");
+        text.ShouldNotContain("for /f", Case.Insensitive, "no path may pass through the console's code page");
         JsonNode.Parse(Read(Record))!["files"]![Start]!.GetValue<string>().ShouldBe(GeneratedFiles.Hash(text));
     }
 
@@ -1011,6 +1012,20 @@ public sealed class InitCommandTests : IDisposable
         Starting(lines, "UPDATED ").ShouldBe([$"UPDATED {Start}"]);
         HasLoneLf(RawBytes(Start)).ShouldBeFalse();
         (await Init("--update")).Lines.ShouldContain($"UNCHANGED {Start}");
+    }
+
+    [Fact]
+    public async Task Update_AStartScriptWithABom_ShouldBeWrittenAgainWithout()
+    {
+        await InitializedAsync();
+        File.WriteAllText(RepoPath(Start), Read(Start), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        RawBytes(Start)[0].ShouldBe((byte)0xEF);
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        Starting(lines, "UPDATED ").ShouldBe([$"UPDATED {Start}"]);
+        RawBytes(Start)[0].ShouldBe((byte)'@');
     }
 
     [Fact]
@@ -1042,6 +1057,8 @@ public sealed class InitCommandTests : IDisposable
         guide.ShouldContain("A progress letter does not open it");
         guide.ShouldContain("| the person says Reviewer has stopped | closed | only a new word of the person's |");
         guide.ShouldContain("With the gate open, `INBOX none` stops this");
+        guide.ShouldContain("the strongest closure in force decides");
+        guide.ShouldContain("stays in force until the person opens the gate again, even if a receipt or a reply\narrives");
         guide.ShouldNotContain("then at any time, on any topic");
     }
 

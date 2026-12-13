@@ -24,6 +24,11 @@ Only a person's or a model's act opens it, never a process's:
 A progress letter does not open it: {{reviewer.name}}'s inbox writes one on its own for a request it has
 acknowledged, also after its CLI's turn has ended.
 
+What closes it, from the strongest; the strongest closure in force decides. The person's word that
+{{reviewer.name}} has stopped stays in force until the person opens the gate again, even if a receipt or a reply
+arrives, or `QUIET` clears. After the person's word that {{reviewer.name}} is back, a `QUIET` over the same expired
+requests does not close the gate again; a request that expires after that word does.
+
 | Event | The gate | Opened again by |
 | --- | --- | --- |
 | the person says {{reviewer.name}} has stopped | closed | only a new word of the person's |
