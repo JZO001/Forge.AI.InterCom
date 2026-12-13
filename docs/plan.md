@@ -1481,9 +1481,9 @@ data hold. Taken, all of it:
 
 ## 26. When to ask: default occasions for a review (plan, 2026-12-13)
 
-Asked by the maintainer on 2026-12-13, with the four occasions below. The precedence of the repository's rules, the
-general wording of the checks, the bound on the follow-ups and the exceptions are the assistant's additions, which the
-maintainer accepted the same day.
+Asked by the maintainer on 2026-12-13, with the occasions below. The precedence of the repository's rules, the general
+wording of the checks, the bound on the follow-ups and the exceptions are the assistant's additions, which the
+maintainer accepted the same day; the fallback reviewer's review of this plan (26.6) sharpened them.
 
 ### 26.1 Why
 
@@ -1494,54 +1494,80 @@ person says so, and the tool does nothing for them. Defaults are a starting poin
 
 ### 26.2 The change
 
-**`requester.md`**, a new section "When to ask", right after the introduction, in place of the sentence above:
+**`requester.md`**, a new section "When to ask", right after the introduction, in place of the sentence above. The
+sentences that name the fallback reviewer stand in its section, since the guide without one names none (20.6):
 
-> The repository's own rules say when to ask {{reviewer.name}}; where they say nothing, these are the defaults:
+> The repository's own rules say when to ask {{reviewer.name}}; a rule of theirs on an occasion replaces that
+> default, and the others stay. The defaults:
 >
 > 1. **A plan**, when it is ready, before the coding starts: a plan you would put before the person goes to
->    {{reviewer.name}} first.
+>    {{reviewer.name}} first. If your CLI's mode forbids writing now (a read-only plan mode), show the plan to the
+>    person and say that {{reviewer.name}} has not seen it; do not leave the mode to send it.
 > 2. **A finished change**, after your own checks (the build, the tests, and the other checks the repository names),
 >    before you bring it to the person.
-> 3. **A follow-up**, when an answer has required points: fix them, then ask in a new letter whether
->    {{reviewer.name}} takes them as closed. Bring the change to the person when it does, or when it does not answer
->    (`NO-RECEIPT`, `NO-REPLY`, below). At most two follow-ups: required points still open after the second go to
->    the person, with the answers.
-> 4. **Anything else**, at any time, on any topic, when you expect an answer and say so in the letter.
+> 3. **A follow-up**, when an answer has required points: fix each, or say why you do not take it, then ask in a new
+>    letter whether {{reviewer.name}} takes them as closed. Bring the plan or the change to the person when it does,
+>    or when no answer comes: then as `NO-RECEIPT` and `NO-REPLY` say below. At most two follow-ups for a plan or a
+>    change, whoever answers them; the required points still open after the second, and a point you did not take that
+>    is still held open, go to the person, with both views.
 >
-> Not asked by default: a change that alters no behaviour and no rule (a typo, a wording fix), and whatever the person
-> says to skip. The person's word goes before every default.
+> Beyond these, you may ask at any time, on any topic; write only when you expect an answer, and say so in the letter.
+>
+> Every occasion passes the gate (below): with it closed, no letter is written, and the occasion is handled as the gate
+> says. [With a fallback reviewer:] An occasion the fallback reviewer served is served: it does not go to
+> {{reviewer.name}} again when the gate opens, unless the person asks.
+>
+> Not asked by default: a change to comments or prose only, which changes no rule, no instruction and no documented
+> behaviour (a typo, a wording fix). A refactoring, a test, a build or a settings change is asked. When unsure, ask;
+> when you skip by this rule, tell the person so in a few words. The person's word goes before every default; a word to
+> skip the reviews holds for the session, and when you are unsure of it (after a compaction, say), the defaults hold.
 
-- **The repository's rules win.** `init --update` rewrites the generated guide (one changed by hand is kept, and no
-  longer updated), so a repository changes the occasions in its own instruction files (`CLAUDE.md`, `AGENTS.md`), not
-  in the guide. The README says so.
-- **Point 4 is today's first rule of "Before writing"** ("Write only when you expect an answer, and ask for it in the
-  letter; with the gate open, at any time, on any topic"), moved into the list. The gate (chapter 22) stays in force
-  for every occasion: with it closed, the occasion stays, and the request goes to the fallback reviewer, or, without
-  one, the requester goes on as after `NO-RECEIPT` (chapters 20 and 22).
+- **The repository's rules win, occasion by occasion.** `init --update` rewrites the generated guide (one changed by
+  hand is kept, and no longer updated), so a repository changes the occasions in its own instruction files
+  (`CLAUDE.md`, `AGENTS.md`), not in the guide. The README says so.
+- **Today's first rule of "Before writing"** ("Write only when you expect an answer, and ask for it in the letter;
+  with the gate open, at any time, on any topic") becomes the sentence after the list: a permission with its "only",
+  not an occasion. The gate (chapter 22) stays in force for every occasion.
 - **The letter:** a fourth kind, `follow-up`; the template's **Kind** line becomes `plan review | code review |
-  follow-up | question`. A follow-up names the answer it follows by its number, lists each required point with how it
-  was fixed, and gives the diff from the commit the answer reviewed (`git -C <worktree> diff <reviewed>..<branch>`).
-- **`reviewer.md`**, "The answer's shape": a follow-up is answered on its required points, each closed or still open,
-  and why; a new required point only for what the fix itself broke. Suggestions may follow; they keep nothing open.
-- **The fallback reviewer** (chapter 20) gets the same occasions and the same follow-up; its answers stay out of the
-  mailbox, as today.
-- **The README**, "How a review round works": a short "When the requester asks" part with the four occasions, the
-  exceptions and the precedence of the repository's rules.
-- No change in the code, the output lines, the settings or `protocol.md`: a follow-up is a request like any other,
-  and counts toward `QUIET` the same way.
+  follow-up | question`. A request names the commit the reviewer reads (the head), or says "not committed" and lists
+  the files; fixes go on as new commits, with no amend and no rebase, until the follow-ups end. A follow-up quotes each
+  required point in a line, as fixed (how) or not taken (why), and gives the diff from the commit the answer read
+  (`git -C <worktree> diff <read>..<branch>`): quoted, since the fallback reviewer reads no mailbox, and a compaction
+  may have taken its first answer.
+- **`reviewer.md`**, "The answer's shape": say which commit you read; required is what must change before it goes to
+  the person, all of it in the first answer; the verdict may say that the fixes need no second look, and without it a
+  follow-up comes. A follow-up is answered on its required points, each closed or still open, and why; a new required
+  point only for what the fix broke, or, under "Found late", for a defect missed before that you would not let go to
+  the person. Suggestions keep nothing open. On the requester's side a found-late point is fixed or goes to the person
+  by name, and it starts no follow-up of its own.
+- **`protocol.md`**, two-sided as the reviewer reads it: a follow-up is a request like any other and counts toward
+  `QUIET` the same way; at most two for a plan or a change; what is open after them goes to the person.
+- **The fallback reviewer** (chapters 20 and 23) gets the same occasions and the same follow-up; the count of two is
+  per plan or change, whoever answers; its answers stay out of the mailbox, as today.
+- **The cost, said aloud.** With the `claude-code` kit's default fallback, while the reviewer does not run, each
+  occasion starts a fallback run: up to four for one piece of work (the plan, the change, two follow-ups). Existing
+  repositories get this with `init --update` unasked, so the release notes and the README say so, with the way out: a
+  repository rule (for example "ask the reviewer only on the person's word").
+- **The README**, "How a review round works": a short "When the requester asks" part with the occasions, the
+  exceptions, the gate and the precedence of the repository's rules.
+- No change in the code, the output lines or the settings.
 
 ### 26.3 Tests
 
-- `TemplatesTests`: the requester's guide, with and without a fallback reviewer, names the four occasions, the bound of
-  two follow-ups, the exceptions and the precedence of the repository's rules; the letter's kinds include `follow-up`;
-  the reviewer's guide says how a follow-up is answered.
-- `TestData/requester.without-fallback.md` changes on purpose again (22.6, 25.3).
+- `TemplatesTests`: the requester's guide, with and without a fallback reviewer, names the three occasions, the
+  sentence after them, the bound of two follow-ups, the gate's precedence, the exceptions with "when unsure, ask" and
+  the told skip, and the per-occasion precedence of the repository's rules; point 3 is pinned in both renders; the
+  letter's kinds include `follow-up`; the reviewer's guide says how a follow-up is answered, with "Found late";
+  `protocol.md` carries the follow-up's bound.
+- The guard of 20.6 holds: `reviewer.md` and `protocol.md` are the same with and without the fallback, and the guide
+  without it names none. `TestData/requester.without-fallback.md` changes on purpose again (22.6, 25.3).
 - The template guards (placeholders, commands, output prefixes) cover the new text.
 
 ### 26.4 Version and roll-out
 
-With chapter 25 in 0.1.3 if that is not published before; otherwise 0.1.4. `PackageReleaseNotes` get a sentence. A
-repository picks it up with `init --update`: `UPDATED` for `requester.md` and `reviewer.md`.
+With chapter 25 in 0.1.3 if that is not published before; otherwise 0.1.4. `PackageReleaseNotes` get a sentence that
+also names the cost and the way out. A repository picks it up with `init --update`: `UPDATED` for `requester.md`,
+`reviewer.md` and `protocol.md`.
 
 ### 26.5 Questions for the reviewer
 
@@ -1551,3 +1577,26 @@ repository picks it up with `init --update`: `UPDATED` for `requester.md` and `r
 3. A follow-up answered on its required points, and on what the fix broke: does it keep a review honest, or can it
    hide a real defect found late?
 4. Should the defaults say anything for a repository whose own rules already name the occasions?
+
+### 26.6 The fallback reviewer's review of the plan (2026-12-13)
+
+Verdict: build it with changes. Taken, all of it, as 26.2 now says:
+
+- **Required:** point 3 sent an unanswered follow-up to the person while, with a fallback, the guide sends every
+  request to it (now "as `NO-RECEIPT` and `NO-REPLY` say below", the count per plan or change whoever answers, a
+  served occasion not sent again, the points quoted); the section never named the gate, and the cost of the defaults
+  with the default fallback was unsaid (now both are); the follow-up had no path for a point not taken, and could hide
+  a defect found late ("not taken, and why"; "Found late"; all required points in the first answer); the exception was
+  a property the agent would certify for itself, also for a refactoring (now enumerated, with "when unsure, ask" and a
+  told skip).
+- **Suggested:** today's "write only when you expect an answer" kept as a permission with its "only", not an
+  occasion; a read-only plan mode; the commit a review read, and fixes as new commits; two lines in `protocol.md`,
+  which the reviewer reads; the reviewer may waive the follow-up in its verdict.
+- **Nice to have:** point 3 pinned in both renders, the guard of 20.6 tested for `protocol.md` too; a word to skip the
+  reviews holds for the session, and the defaults hold when unsure of it.
+- **The answers:** two follow-ups, then the person, is right; the exception as first worded was too loose; the
+  follow-up rule needed "Found late"; a repository's rule replaces a default occasion by occasion, not the whole list.
+
+**Open for the maintainer:** with the gate closed, does a plan go to the fallback reviewer too, or only a finished
+change? Chapter 23's words named code review. The assistant recommends both: a plan review catches the costly mistakes
+earliest, and a repository that finds the runs too many says so in a rule.
