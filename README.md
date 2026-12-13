@@ -278,7 +278,8 @@ READ 03_reviewer_to_requester.md
 
 The requester's guide (`requester.md`) names default occasions: a plan before the coding starts, a finished change
 after the requester's own checks, and up to two follow-ups when an answer has required points; beyond them, any
-question that expects an answer. A change to comments or prose only is not asked. Every occasion passes the gate
+question that expects an answer. A change to comments or prose only, which changes no rule, no instruction and no
+documented behaviour, is not asked. Every occasion passes the gate
 (below). The repository's own rules replace a default occasion by occasion: write them into its instruction files
 (`CLAUDE.md`, `AGENTS.md`), not into the generated guide, which `init --update` rewrites. With a fallback reviewer
 (the `claude-code` kit's default), each occasion while the reviewer does not run starts a fallback run, up to four for
