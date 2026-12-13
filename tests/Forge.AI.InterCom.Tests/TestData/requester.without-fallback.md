@@ -2,13 +2,36 @@
 
 # Requester: asking Reviewer for a review
 
-The protocol is in [protocol.md](protocol.md). The repository's own rules say when a review is required; this file
-says how a request goes.
+The protocol is in [protocol.md](protocol.md). This file says when to ask and how a request goes.
+
+## When to ask
+
+The repository's own rules say when to ask Reviewer; a rule of theirs on an occasion replaces the default
+for it, and the others stay. The defaults:
+
+1. **A plan**, when it is ready, before the coding starts: a plan you would put before the person goes to
+   Reviewer first. If your CLI's mode forbids writing now (a read-only plan mode), show the plan to the person
+   and say that Reviewer has not seen it; do not leave the mode to send it.
+2. **A finished change**, after your own checks (the build, the tests, and the other checks the repository names),
+   before you bring it to the person.
+3. **A follow-up**, when an answer has required points: fix each, or say why you do not take it, then ask in a new
+   letter (below) whether Reviewer takes them as closed. Bring the plan or the change to the person when it
+   does. When the follow-up gets no answer, act as `NO-RECEIPT` and `NO-REPLY` say below, then bring the plan or the
+   change to the person with what you know. At most two follow-ups for a plan or a change, whoever answers them; the
+   required points still open after the second, and a point you did not take that is still held open, go to the person,
+   with both views. No follow-up is needed when the answer's verdict says the fixes need no second look. A point under
+   "Found late" is fixed or goes to the person by name; it starts no follow-up of its own.
+
+Beyond these, you may ask at any time, on any topic; write only when you expect an answer, and say so in the letter.
+Every occasion passes the gate (below): with it closed, no letter is written, and the occasion is handled as the gate
+says.
+
+Not asked by default: a change to comments or prose only, which changes no rule, no instruction and no documented
+behaviour (a typo, a wording fix). A refactoring, a test, a build or a settings change is asked. When unsure, ask; when
+you skip by this rule, tell the person so in a few words. The person's word goes before every default; a word to skip
+the reviews holds for the session, and when you are unsure of it (after a compaction, say), the defaults hold.
 
 ## Before writing
-
-Write only when you expect an answer, and ask for it in the letter; with the gate open (below), at any time, on any
-topic.
 
 ### The gate
 
@@ -63,8 +86,9 @@ your conversation, so the letter stands on its own:
 ```markdown
 # <subject>
 
-- **Kind:** plan review | code review | question
-- **Branch and worktree:** <branch>, the absolute path of the worktree to read, and the base commit
+- **Kind:** plan review | code review | follow-up | question
+- **Branch and worktree:** <branch>, the absolute path of the worktree to read, the base commit, and the commit to
+  read (or "not committed", with the files)
 - **What I ask:** <one or two sentences>
 - **Answer:** please answer in the mailbox.
 
@@ -79,6 +103,10 @@ checks you ran>
 ```
 
 Write it in the language the person addresses you in. No password, token or other secret goes in.
+
+A follow-up names the answer it follows, quotes each required point in a line, as fixed (how) or not taken (why), and
+gives the diff from the commit the answer read (`git -C <worktree> diff <read>..<branch>`). Fixes go on as new
+commits, with no amend and no rebase, until the follow-ups end.
 
 ## Sending, and waiting
 
@@ -104,9 +132,9 @@ It ends with one of these; act on it:
 - `REPLY <letter>`: the answer is there: read it (below);
 - `NO-RECEIPT …`: no receipt within 2 minutes: Reviewer is not there; go on with your own judgment,
   and say so to the person;
-- `NO-REPLY …`: acknowledged, but no answer by the deadline: for a plan, go on with it as it stands; for a finished
-  change, ask the person's review, and say that Reviewer's has not arrived. Work a later answer in when it
-  comes.
+- `NO-REPLY …`: acknowledged, but no answer by the deadline: bring a plan to the person as it stands, and ask the
+  person's review of a finished change; say that Reviewer's answer has not arrived. Work a later answer in
+  when it comes.
 - `ERROR …` or `MAILBOX-ERROR …`: the wait could not go on; tell the person the line, and do not start it again until
   its cause is gone.
 

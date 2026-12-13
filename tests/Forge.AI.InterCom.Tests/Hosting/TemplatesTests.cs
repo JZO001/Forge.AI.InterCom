@@ -188,6 +188,50 @@ public sealed partial class TemplatesTests
         }
     }
 
+    /// <summary>A repository that has just installed the tool has no rule on when to ask (plan, chapter 26): the
+    /// guides name default occasions, which the repository's rules replace occasion by occasion.</summary>
+    [Fact]
+    public void TheGuides_ShouldNameTheDefaultOccasions_AndBoundTheFollowUps()
+    {
+        foreach (var rendered in new[] { Rendered(Templates.Requester), RenderedWithFallback(Templates.Requester) })
+        {
+            var guide = Whitespace().Replace(rendered, " ");
+            guide.ShouldContain("a rule of theirs on an occasion replaces the default for it, and the others stay");
+            guide.ShouldContain("**A plan**, when it is ready, before the coding starts");
+            guide.ShouldContain("do not leave the mode to send it");
+            guide.ShouldContain("**A finished change**, after your own checks");
+            guide.ShouldContain("At most two follow-ups for a plan or a change, whoever answers them");
+            guide.ShouldContain("a point you did not take that is still held open, go to the person, with both views");
+            guide.ShouldContain("write only when you expect an answer, and say so in the letter");
+            guide.ShouldContain("Every occasion passes the gate (below)");
+            guide.ShouldContain("When unsure, ask; when you skip by this rule, tell the person so in a few words");
+            guide.ShouldContain("plan review | code review | follow-up | question");
+            guide.ShouldContain("quotes each required point in a line, as fixed (how) or not taken (why)");
+            guide.ShouldContain("When the follow-up gets no answer, act as `NO-RECEIPT` and `NO-REPLY` say below, " +
+                "then bring the plan or the change to the person with what you know");
+            guide.ShouldNotContain("for a plan, go on with it as it stands");
+        }
+
+        // The fallback reviewer's half (plan, 26.6 and 26.8): the maintainer's decision on plans, a served occasion,
+        // and where a follow-up goes and how it counts.
+        var fallback = Whitespace().Replace(RenderedWithFallback(Templates.Requester), " ");
+        fallback.ShouldContain("a plan or a change goes to the fallback reviewer too while the gate is closed");
+        fallback.ShouldContain("An occasion it served is served");
+        fallback.ShouldContain("Its answer has no letter number, so a follow-up to it quotes the points it follows");
+        fallback.ShouldContain("A follow-up goes to whoever the gate gives at the time");
+        fallback.ShouldContain("saying that the answer it follows was given outside the mailbox");
+        fallback.ShouldContain("is the same follow-up, and counts once");
+        fallback.ShouldContain("Its required points start a follow-up within the same count of two");
+        var reviewer = Whitespace().Replace(Rendered(Templates.Reviewer), " ");
+        reviewer.ShouldContain("put all of it in the first answer, and say which commit you read");
+        reviewer.ShouldContain("The verdict may say that the fixes need no second look");
+        reviewer.ShouldContain("under a heading \"Found late\"");
+        reviewer.ShouldContain("Suggestions may follow; they keep nothing open");
+        var protocol = Whitespace().Replace(Rendered(Templates.Protocol), " ");
+        protocol.ShouldContain("At most two follow-ups for a plan or a change; what is still open after them goes");
+        protocol.ShouldContain("counts toward `QUIET` the same way");
+    }
+
     /// <summary>A background command tells only its end, so a receipt that came meanwhile went unseen (plan, chapter
     /// 25): the wait runs under a monitor, the receipt is told, and an expired monitor's wait goes on.</summary>
     [Fact]
