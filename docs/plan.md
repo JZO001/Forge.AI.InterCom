@@ -165,7 +165,7 @@ A `forge-intercom.json` at the solution's root; every value has a default in cod
 | `settleSeconds` | 3 | only for an unmarked file put into the folder by hand: a file that has not changed for this long counts as finished; the tool's letter appears all at once, with the rename |
 | `replaceSeconds` | 10 | `--replace` waits this long for the old watcher to exit |
 | `stuckSeconds` | 30 | after this long the mailbox counts as stuck: the publish lock has been taken for this long, or a letter has been unreadable for this long (added in slice 1) |
-| `fallbackReviewer` | empty: none | whom the requester asks when the reviewer does not answer, as the requester's guide names it; read from the file alone, rendered into `requester.md` only (added in slice 4b, chapter 20) |
+| `fallbackReviewer` | read: empty, none; written by `init` with the `claude-code` kit: a Fable subagent (chapter 23) | whom the requester asks when the reviewer does not answer, as the requester's guide names it; read from the file alone, rendered into `requester.md` only (added in slice 4b, chapter 20; the written default in chapter 23) |
 
 Environment variables (`FORGE_INTERCOM_*`) override each of them that the commands read at run time; the tests and a side that runs in a sandbox use this. `fallbackReviewer` only shapes a generated guide, and `init` never renders from the environment, so it has none (chapter 20.3).
 
@@ -600,7 +600,7 @@ The two kits are options: `--requester-kit claude-code|none` and `--reviewer-kit
 `forge-intercom.json` is the user's file, not a generated one: `init` never overwrites a value in it.
 
 - **Absent:** `init` writes it with `requester.id`, `requester.name`, `reviewer.id`, `reviewer.name` and `mailboxName`, the name resolved by the rules of chapter 5 at that moment, so every later command, and every worktree, uses the same name.
-- **Present:** `init` reads it (an invalid file is a wrong call, as for every command), and adds only a missing key among those five. A key given as an option that differs from the file's value is a wrong call: the file decides, and the error says where to change it. A file with comments is not rewritten (rewriting would drop them): a missing key is then a wrong call that names the line to add.
+- **Present:** `init` reads it (an invalid file is a wrong call, as for every command), and adds only a missing key among those five (and, since chapter 23, `fallbackReviewer` with the `claude-code` kit). A key given as an option that differs from the file's value is a wrong call: the file decides, and the error says where to change it. A file with comments is not rewritten (rewriting would drop them): a missing key is then a wrong call that names the line to add.
 - **Found elsewhere:** without a file at the root, the other commands may read one elsewhere (chapter 5: a parent folder's, or the main checkout's from a worktree of a branch that has none). `init` then writes nothing: a new file at the root would hide that one, with other names and another mailbox. The error names it (the independent review, 18.14).
 - **Never baked in:** `mailboxRoot`, and nothing from the `FORGE_INTERCOM_*` environment variables: those are a machine's or a test's, not the repository's, and a local trial must not commit a shorter deadline or another role into the guides (the reviewer, letter 97). The templates render from the file and the code's defaults only; the name rules of chapter 5 decide `mailboxName` without the environment.
 - **A name** is one line a template and an output line can carry: a letter or a digit first, then letters, digits, spaces, dots, apostrophes and hyphens, at most 64 characters (the reviewer, letter 97: a line break or a Markdown sign must not break a template). The rule holds for the settings file too, for every command.
@@ -909,9 +909,9 @@ the requester gives the same letter to a **fallback reviewer** named in the sett
 
 `fallbackReviewer` in `forge-intercom.json`: a description of whom to ask and how, e.g. `"a Fable subagent (the Agent tool, model \"fable\")"`. A line break anywhere is refused first (CR, LF, U+0085, U+2028, U+2029: a trim would hide one at either end, the reviewer, letter 130), then spaces and tabs at either end are trimmed; empty, only spaces and tabs, or absent (the default): no fallback. At most 200 characters, no control character and no line or paragraph separator (CR, LF, U+0085, U+2028, U+2029: it goes into Markdown), no `{{` or `}}`; anything else is a wrong settings file, as a wrong value of another key is. It is put into the guide once, as it is: a value is never read as a placeholder.
 
-- The name of a model or a CLI is the receiving repository's choice and lives in its settings file, never in the package (invariant 1).
+- The name of a model or a CLI is the receiving repository's choice and lives in its settings file, never in the package (invariant 1). *Changed in chapter 23 (the maintainer, 2026-12-13): `init` writes a default that names a model; invariant 1 itself is unchanged.*
 - **No environment override** (question 20.8, 2): the key only shapes the generated guides, and `init` never renders from the environment (18.5); a `FORGE_INTERCOM_FALLBACK_REVIEWER` would be read by nothing. The convention in `AGENTS.md` becomes, in the reviewer's words (letter 127): "Settings used by the live mailbox commands have a `FORGE_INTERCOM_*` override. Settings used only to generate guides are read from the repository settings file."
-- `init` does not write the key into a new settings file (it is optional); the README's table and `requester.md`'s header line name it. After setting it, `init --update` renders the guides again (`UPDATED`, or `KEPT` for a guide changed by hand).
+- `init` does not write the key into a new settings file (it is optional); the README's table and `requester.md`'s header line name it. *Changed in chapter 23: with the `claude-code` kit it writes a default.* After setting it, `init --update` renders the guides again (`UPDATED`, or `KEPT` for a guide changed by hand).
 
 ### 20.4 The templates
 
@@ -1158,11 +1158,20 @@ second reading. The question came up while a new repository was being prepared.
   `claude-code`, `init` writes `a Fable subagent, started with Claude Code's Agent tool and model "fable"` (the value
   the code-review repository uses since its switch-over). With `--requester-kit none` it writes none: the subagent is
   Claude Code's.
+- **The kit is resolved once, before the settings are merged** (the reviewer, letter 48): today `init` merges the
+  settings first and resolves the kits after (`InitCommand`), in the order option, record, default. The kit then
+  decides both the default and the generated files. So `init --update` on a record whose requester kit is `none` keeps
+  a missing key missing, and `init --update --requester-kit claude-code` from the same state writes the default and
+  renders the guide with it.
+- **A key that is missing:** absent, or `null` (as `mailboxName` is treated); `""` is the explicit off, kept as it is.
 - **(a) `--fallback-reviewer <text>`:** the value to write instead of the default, with the validation of 20.3 (one
   line, at most 200 characters, no control character, no template braces), checked before anything is written.
   `none` writes an empty value: the explicit "no fallback", which a later `init --update` keeps. Like the participant
   options: the file's value stands; an option against a different value is a wrong call that names the file; the same
-  value passes. It works with `--update` too, as the kit options do.
+  value passes, compared after the file's normalisation (spaces and tabs at either end trimmed, a line break refused:
+  `Settings.FallbackReviewerOf`), so a padded value in the file is no conflict. It works with `--update` too, as the
+  kit options do, and with `--requester-kit none` as well: the value is written, and it is there if the kit is turned
+  on later.
 - **(c) The default names the model:** Fable. Chapter 20.3 said that a model's or a CLI's name is the receiving
   repository's choice and lives in its settings file, never in the package; the maintainer decided otherwise for this
   default. Invariant 1 (no personal name, no consuming project's name) is unchanged: a model's name is neither. A
@@ -1173,26 +1182,40 @@ second reading. The question came up while a new repository was being prepared.
   (`"fallbackReviewer": ""`, or `--fallback-reviewer none`).
 - **The reading default stays empty** (`Settings.FallbackReviewer`): a file without the key, as the commands read it,
   still means no fallback; only `init` writes the default. The commands keep doing what the file says.
-- **A file with comments or trailing commas:** as for the other keys, `init` names the key to add by hand, with the
-  value, and stops (18.5).
+- **A file with comments or trailing commas:** as for the other keys, `init` names the key to add by hand and stops
+  (18.5); when `fallbackReviewer` is the missing key, the message gives its line as JSON (`"fallbackReviewer": "a Fable
+  subagent, … model \"fable\""`), ready to copy, and the file is left byte for byte.
+- **Switching it off** (the reviewer, letter 48), in the release notes and the README, as two cases: where the key is
+  missing (a first `init`, or a repository not updated yet), `init --update --fallback-reviewer none` writes `""`;
+  where a value is set already (Fable or another), set the key to `""` in the file, then run `init --update`. Deleting
+  the key turns the default back on at the next update with the `claude-code` kit. A guide changed by hand (`KEPT`)
+  keeps its old text until it is deleted or changed by hand too.
 
 ### 23.3 The README
 
 - The settings table: the default of `fallbackReviewer` ("written by `init` with the `claude-code` kit"; empty: none).
 - `init`'s usage line and its section: the option, and the key it completes.
-- "If the reviewer does not answer": on by default with the `claude-code` kit; how to change it or switch it off.
+- "If the reviewer does not answer": on by default with the `claude-code` kit; how to change it or switch it off (the
+  two cases of 23.2), and the settings row's "setting or removing" said again: removing the key no longer switches it
+  off.
 - "What it does not do" stays: the tool does not start the fallback reviewer.
 
 ### 23.4 Tests
 
-- A new settings file with the `claude-code` kit gets the default; with `--requester-kit none`, no key.
+- A new settings file with the `claude-code` kit gets the default; with `--requester-kit none`, no key. One test pins
+  the exact default text; the other tests use neutral values (the reviewer, letter 48).
+- The kit resolved once: an old record with the `none` kit and a missing key stays without it on `init --update`; the
+  same state with `--requester-kit claude-code` gets the default and the guide's sections.
+- The file's `null`, `""`, a value padded with spaces and tabs, and a raw line break: `null` is missing, `""` is kept,
+  a padded value matches the same option, a line break is a wrong call before anything is written.
 - `--fallback-reviewer "<text>"` writes the text; `none` writes an empty value; an invalid text is a wrong call, and
   nothing is written.
 - An existing value stands; the option against a different value is a wrong call; the same value passes; an existing
   empty value stays empty.
 - `--update` on a repository without the key completes it and renders `requester.md` with the fallback's sections
   (`UPDATED`); with an empty value the guide stays without them.
-- A file with comments: the key is named for a hand edit, and nothing is written.
+- A file with comments: the key's JSON line is named for a hand edit, copyable with its quotes, and the file stays
+  byte for byte.
 - The usage line and the README name the option.
 
 ### 23.5 Version and roll-out
@@ -1200,7 +1223,10 @@ second reading. The question came up while a new repository was being prepared.
 0.1.2: `VersionPrefix`, and `PackageReleaseNotes` with the default, the option and the change of behaviour. The
 repositories that use the tool name the same value already, so their `init --update` reports `SETTINGS … unchanged`,
 and their roll-out is the manifest's line. Before packing, the maintainer checks that the forbidden-word list does not
-hold the default's model name; the pack would stop on it.
+hold the default's model name; the pack would stop on it. The pack's check (`tools/pack.ps1`) looks for each forbidden
+word as a case-insensitive part of the package's entries, so the whole default text counts, in the code, the README
+and the release notes. Its installed trial checks after the first `init` the settings' value and the guide's sentence
+that names the fallback reviewer.
 
 ### 23.6 Questions for the reviewer
 
@@ -1211,3 +1237,17 @@ hold the default's model name; the pack would stop on it.
 3. With `--requester-kit none`, no default: agreed?
 4. Should a generated guide change now that the fallback is on by default? My recommendation: no; the requester's
    guide already covers a fallback that cannot be started (20.1, "Only a reviewer that can run here").
+
+### 23.7 The reviewer's review of the plan (letters 46–48)
+
+Verdict: the plan can go to coding with two required points, both taken. (1) Switching it off follows the file's
+precedence: the release notes and the README give two cases, a missing key (`--fallback-reviewer none` writes `""`)
+and a set one (`""` in the file, then `init --update`), and say that deleting the key turns the default back on
+(23.2). (2) The kit is resolved once, before the settings are merged, so the default and the generated files follow
+the same kit, with two regression cases on a record whose requester kit is `none` (23.2, 23.4). Her suggestions,
+taken: the option compared after the file's normalisation, `null` as missing and `""` as the off, each tested; the
+comment error gives the key's JSON line; the old rules marked as changed (chapter 7, 18.5, 20.3); the pack's installed
+trial checks the value and the guide's sentence. Her answers: `--update` completes the key, with the release notes;
+`none` stored as `""`; no default with the `none` kit, and a recorded value kept across a kit change; no template
+change (`requester.md` covers a fallback that cannot be started), the migration naming `KEPT`; a forbidden word that
+is a part of the default text would stop the pack, so one test pins the default and the others use neutral values.
