@@ -418,7 +418,8 @@ chosen kit: `ADD-LINE AGENTS.md: …` for Codex, `ADD-LINE CLAUDE.md: …` for C
   separate repository below such a folder, write `{}` into its own `forge-intercom.json` first;
 - an interrupted run is finished by the next one: the record is the run's journal;
 - `init` writes and deletes only its own paths, never through a junction or a symbolic link, and reads a file again
-  right before it changes it, so an editor's change is kept;
+  right before it changes it, and before every retry of a rename that another program holds back, so an editor's
+  change is kept; its reads never make an editor's save fail;
 - two `init` runs on one repository wait for each other; the mailbox's `README.md` is replaced only while its first
   line is the tool's marker: remove that line to make it yours.
 
@@ -541,7 +542,7 @@ rest of the line is for people.
 | `respond` | `SENT <letter> sent=<time>[ (late)]` and, after a receipt, an `OPEN …` line; `ALREADY <receipt>`, `CLOSED <reply>`, `PROGRESS-TEXT <request>`, `RENEWED <request> progress-left=<n>`, `OVERDUE <request> deadline=<time>` |
 | `inbox` | `MAILBOX …`, `WATCHING <path> until <time or stopped> as <id>, instance <id>`, then `REQUEST <request> <stage>[ deadline=<time>] path=<path>`, `PROGRESS <letter> for <request> until <time>`, `PROGRESS-SKIPPED <request> due=<time>: <reason>`, `OVERDUE <request> deadline=<time>`, `NEW <letter> path=<path>`, `UNREADABLE <letter>: …`, and the slot's `RUNNING`, `BUSY`, `REPLACED`, `TIMEOUT` |
 | `pending` | `MAILBOX …`, `INBOX none` or `INBOX running pid=…`, `OPEN <request> …` (see [`pending`](#pending)), `PENDING <n>` |
-| `init` | `MAILBOX …`, `SETTINGS <path> written\|completed: <keys>\|unchanged`, per file `WROTE`, `UPDATED`, `UNCHANGED`, `KEPT <path>: <why>` or `REMOVED <path>`, the same for the mailbox's `README.md` with its full path, `ADD-LINE <file>: <line>` or `LINE-PRESENT <file>`, and `INIT done: …`; before any write, `CONFLICT <path>: …` and an `ERROR`; `BUSY` when another `init` holds the repository for 30 s; after some changes, `ERROR init stopped after <n> of <m> changes: … Run init --update to finish it.` (or `… after its changes, before its final record: …`) |
+| `init` | `MAILBOX …`, `SETTINGS <path> written\|completed: <keys>\|unchanged`, per file `WROTE`, `UPDATED`, `UNCHANGED`, `KEPT <path>: <why>` or `REMOVED <path>`, the same for the mailbox's `README.md` with its full path, `ADD-LINE <file>: <line>` or `LINE-PRESENT <file>`, and `INIT done: …`; before any write, `CONFLICT <path>: …` and an `ERROR`; `BUSY` when another `init` holds the repository for 30 s; after some changes, `ERROR init stopped after <n> of <m> changes: … Run init --update to finish it.` (or `… after its changes, before its final record: …`); `ERROR init set the repository up, but not the mailbox's README.md: …` when only the mailbox failed |
 | any | `ERROR …` (a wrong call, or an unexpected fault), `MAILBOX-ERROR …` (the mailbox cannot be used), `STOPPED` (cancelled) |
 
 Examples of the closing and warning lines:
