@@ -224,6 +224,8 @@ Every time is a finite number of at most 7 days (`watch --minutes` too); `pollMi
    the reviewer's inbox; release 0.1.1.
 8. A fallback reviewer by default (chapter 23): `init` writes one with the `claude-code` kit, and
    `--fallback-reviewer` sets or switches it off; release 0.1.2.
+9. Two follow-ups (chapter 24): the pack script's help for a release, and a warning when a `.config` tool manifest
+   hides the one that lists the tool; release 0.1.3.
 
 After every slice Aurora reviews the code, and Zoltán decides on the continuation.
 
@@ -1277,3 +1279,61 @@ none", since an explicit empty value stays. A new theory pins the second command
 record without the key writes `""` or the trimmed text). Her answers: the kit is resolved once, closed; the comment
 error naming the nested keys in its first part is enough, the JSON line helps for the top-level key's quotes; no
 other release blocker.
+
+## 24. Two follow-ups: the release's pack call, and a manifest that hides the tool (plan, 2026-12-13)
+
+Asked by the maintainer on 2026-12-13 ("fix the two remarks"), after the 0.1.2 roll-out.
+
+### 24.1 Why
+
+- **The pack script's help** says `-Suffix none` for a release, but the script takes a release only without
+  `-Suffix` (`$release = -not $Suffix`): `none` fails with "the suffix must be local.<n>". The releases 0.1.1 and 0.1.2
+  were packed without the parameter, as `AGENTS.md`'s release steps say.
+- **A manifest that hides the tool.** The .NET 11 SDK writes the tool manifest at the repository's root
+  (`dotnet-tools.json`, 18.3), older SDKs under `.config/`. In each folder the SDK reads `.config/dotnet-tools.json`
+  before `dotnet-tools.json`, and `"isRoot": true` ends the search there. So a `.config` manifest with `"isRoot": true`
+  that does not list the tool hides the root one that does: `dotnet tool restore` succeeds, and `dotnet forge-intercom`
+  is not found. Measured on 2026-12-13: in a consuming repository's main checkout an ignored, personal `.config`
+  manifest (another tool, `"isRoot": true`) hid the root one, while its worktree, without the ignored file, ran the
+  tool; in a scratch folder with both manifests `dotnet tool list --local` showed only the `.config` one's tool, and
+  both with `"isRoot": false`.
+
+### 24.2 The change
+
+1. **`tools/pack.ps1`:** the help says that a release leaves `-Suffix` out; a wrong suffix's error names both forms
+   ("the suffix must be local.<n>, or left out for a release: <value>"). No other change to the script.
+2. **A warning line, `MANIFEST-HIDDEN`,** from `init` and `status`:
+   - **Where it looks:** the worktree's root and the main checkout (the locator's git layout; once when they are the
+     same; the start folder when there is no git). Only these folders: the SDK's walk from a subfolder is not followed.
+   - **When:** `<folder>/.config/dotnet-tools.json` has `"isRoot": true` and lists no `forge.ai.intercom` (the id in
+     any case), and `<folder>/dotnet-tools.json` lists it. A manifest read with comments and trailing commas allowed;
+     one that cannot be read or parsed gives no line, as `dotnet` reports it itself.
+   - **The line:** `MANIFEST-HIDDEN <the .config manifest's path>: "isRoot": true hides <the root manifest's path>,
+     which lists forge.ai.intercom, so "dotnet forge-intercom" is not found there; set "isRoot": false in it, or list
+     the tool in it`.
+   - **Nothing else changes:** the exit code stays 0, no other line moves; `status` writes it after `INBOX`, `init`
+     before `INIT done`. A warning, not a wrong call: the file may be a person's own, and only they decide.
+   - **Its limit:** in the checkout where the hiding manifest is, the local tool does not start at all, so the line
+     helps from another checkout of the repository (a worktree, as in the measured case) or a global install. The
+     README says so, and gives the cure for the error itself.
+3. **README:** in "Installation", what to do when `dotnet forge-intercom` is not found after a successful restore;
+   the output table's `init` and `status` rows.
+4. **Version 0.1.3** and its release notes.
+
+### 24.3 Tests
+
+- **The check** (`ToolManifests`, a pure reader over folders): a hiding manifest gives one line with both paths;
+  `"isRoot": false`, a `.config` manifest that lists the tool (another case of the id), a root manifest without the
+  tool, no `.config` manifest, and an unreadable or invalid one give none; comments and trailing commas are read; the
+  main checkout seen from a linked worktree (a `.git` file and `commondir`) gives the main checkout's line; the same
+  folder twice gives one line.
+- **The commands:** `status` and `init` write the line with exit code 0, and nothing new without a hiding manifest.
+- **The script:** `pwsh tools/pack.ps1 -Suffix none` stops with the new error before any build; the local pack
+  (`-Suffix local.<n>`) passes as before.
+
+### 24.4 Questions for the reviewer
+
+1. `init` and `status` enough (the requester runs `status` before every letter), or the reviewer's `pending` too?
+2. Is reading the main checkout's manifests from a worktree right, given that the measured hiding file was ignored by
+   git and so only in the main checkout?
+3. A warning line with its own prefix, or an existing form?
