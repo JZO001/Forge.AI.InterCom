@@ -86,8 +86,20 @@ Write it in the language the person addresses you in. No password, token or othe
 dotnet forge-intercom send draft.md --wait
 ```
 
-Run it in the background, and act on its last line. On the way it writes `SENT <letter>`, `WAITING <letter>`, then
-`RECEIPT <letter>` and `PROGRESS <letter> until <time>` as they come, and ends with one of:
+Run it under a monitor that hands you each of its lines as it comes: in Claude Code, the Monitor tool, `timeout_ms`
+1800000, with a description such as "Reviewer's answer". Not as a background command that tells only its end:
+a receipt that comes meanwhile would go unseen. Where your CLI has no such monitor, run it in the background and read
+its output every few seconds until its last line. It writes `SENT <letter>` and `WAITING <letter>`, then, as they
+come:
+
+- `RECEIPT <letter>`: Reviewer has the request, and its answer is due within 10 minutes of the receipt's
+  `sent=` time; tell the person so in a few words, without being asked;
+- `PROGRESS <letter> until <time>`: the answer is now due by that time. Reviewer's inbox sends this on its
+  own, so it moves the deadline and does not prove that Reviewer is still reading; tell the person the new
+  time in a few words;
+- `ALSO <letter>`: another letter of Reviewer's came meanwhile; read it as under "Reading an answer" (below).
+
+It ends with one of these; act on it:
 
 - `REPLY <letter>`: the answer is there: read it (below);
 - `NO-RECEIPT …`: no receipt within 2 minutes: Reviewer is not there; go on with your own judgment,
@@ -95,8 +107,15 @@ Run it in the background, and act on its last line. On the way it writes `SENT <
 - `NO-REPLY …`: acknowledged, but no answer by the deadline: for a plan, go on with it as it stands; for a finished
   change, ask the person's review, and say that Reviewer's has not arrived. Work a later answer in when it
   comes.
+- `ERROR …` or `MAILBOX-ERROR …`: the wait could not go on; tell the person the line, and do not start it again until
+  its cause is gone.
 
-`wait <letter>` waits for a request sent earlier.
+`wait <request>` waits for a request sent earlier, under a monitor the same way. A wait can outlast its monitor
+(Claude Code's Monitor stops its command after 30 minutes; with progress letters, an answer may take longer): when the
+monitor's own time runs out before one of the last lines above, start `dotnet forge-intercom wait <request>` under a
+new one at once, with the request the `SENT` line named. It goes on from the letters' publish times and repeats the
+`RECEIPT` and `PROGRESS` lines it finds: tell the person only what is new. A repeated line is no new letter: for the
+gate (above), its `sent=` time counts.
 
 ## Watching
 
