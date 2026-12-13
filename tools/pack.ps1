@@ -63,13 +63,19 @@ function Invoke-Child {
     )
     $process = Start-Child $FileName $Arguments $WorkingDirectory
     try {
+        $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
         $outputTask = $process.StandardOutput.ReadToEndAsync()
         $errorTask = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit($Seconds * 1000)) {
             Fail "$FileName $($Arguments -join ' ') did not end within $Seconds s"
         }
-        $process.WaitForExit()
-        $text = $outputTask.GetAwaiter().GetResult() + $errorTask.GetAwaiter().GetResult()
+        # A grandchild that inherited the pipes could keep them open after the child ended: that wait has an end too.
+        $left = [int][Math]::Max(1000, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+        $pipes = [System.Threading.Tasks.Task[]]@($outputTask, $errorTask)
+        if (-not [System.Threading.Tasks.Task]::WaitAll($pipes, $left)) {
+            Fail "$FileName $($Arguments -join ' ') ended, but its output did not close within $Seconds s"
+        }
+        $text = $outputTask.Result + $errorTask.Result
         [pscustomobject]@{
             ExitCode = $process.ExitCode
             Lines    = @($text -split "`r?`n" | Where-Object { $_ -ne '' })
@@ -124,6 +130,7 @@ function Start-Watcher([string] $Name, [string[]] $Arguments, [string] $Reposito
         Name    = $Name
         Process = $process
         Pending = $process.StandardOutput.ReadLineAsync()
+        Errors  = $process.StandardError.ReadToEndAsync()
         Lines   = [System.Collections.Generic.List[string]]::new()
     }
 }
@@ -190,6 +197,27 @@ function Get-Texts([byte[]] $bytes) {
     $utf8.GetString($bytes)
     [System.Text.Encoding]::Unicode.GetString($bytes)
     if ($bytes.Length -gt 1) { [System.Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1) }
+}
+
+# The package's metadata names the author and the copyright holder, the invariant's one exception: those elements of
+# the nuspec and of the core properties are left out of the name check, and nothing else of any entry.
+function Remove-AuthorMetadata([string] $name, [byte[]] $bytes) {
+    $paths = if ($name -eq "$PackageId.nuspec") {
+        @('/n:package/n:metadata/n:authors', '/n:package/n:metadata/n:owners', '/n:package/n:metadata/n:copyright')
+    }
+    elseif ($name -like 'package/services/metadata/core-properties/*.psmdcp') { @('/cp:coreProperties/dc:creator') }
+    else { return , $bytes }
+    $document = [xml]::new()
+    $document.PreserveWhitespace = $true
+    $document.LoadXml([System.Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF))
+    $namespaces = [System.Xml.XmlNamespaceManager]::new($document.NameTable)
+    $namespaces.AddNamespace('n', $document.DocumentElement.NamespaceURI)
+    $namespaces.AddNamespace('cp', 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties')
+    $namespaces.AddNamespace('dc', 'http://purl.org/dc/elements/1.1/')
+    foreach ($path in $paths) {
+        foreach ($node in @($document.SelectNodes($path, $namespaces))) { $node.InnerText = '' }
+    }
+    , [System.Text.Encoding]::UTF8.GetBytes($document.OuterXml)
 }
 
 function Find-Any([string[]] $texts, [string[]] $needles) {
@@ -270,6 +298,25 @@ function Get-FileState([string] $path) {
     if (Test-Path $path -PathType Leaf) { Get-Sha256 ([System.IO.File]::ReadAllBytes($path)) } else { 'absent' }
 }
 
+# What the user's own dotnet and NuGet state looks like, to prove a run left it as it was: the entries and times of the
+# folders a dotnet or NuGet call without this script's variables would write into.
+function Get-UserStateFingerprint([string] $cliHome, [string] $packages, [string] $httpCache) {
+    $parts = foreach ($folder in @($packages, (Join-Path $cliHome '.dotnet'), $httpCache)) {
+        if (Test-Path $folder -PathType Container) {
+            "$folder|$((Get-Item $folder).LastWriteTimeUtc.Ticks)"
+            foreach ($item in Get-ChildItem $folder -Force) { "$($item.Name)|$($item.LastWriteTimeUtc.Ticks)" }
+        }
+        else { "$folder|absent" }
+    }
+    $resolver = Join-Path $cliHome '.dotnet/toolResolverCache'
+    if (Test-Path $resolver) {
+        $parts += foreach ($file in Get-ChildItem $resolver -Recurse -File -Force) {
+            "$($file.FullName)|$($file.LastWriteTimeUtc.Ticks)|$($file.Length)"
+        }
+    }
+    $parts -join "`n"
+}
+
 # The tool's dll a running tool process was started with (its command line), and the runtime it loaded (the folder
 # of its coreclr module); Windows only, like the tool's measurements.
 function Get-LoadedRuntime([System.Diagnostics.Process] $launcher) {
@@ -325,8 +372,11 @@ try {
 
     # The environment of every child: nothing of the user's tool state, no mailbox outside the scratch folder.
     foreach ($name in [System.Environment]::GetEnvironmentVariables().Keys) {
+        # MSBuild reads environment variables as properties, so an exported version would change the package.
         if ($name -like 'FORGE_INTERCOM_*' -or $name -in 'DOTNET_ROOT', 'DOTNET_ROLL_FORWARD', 'NUGET_PACKAGES',
-            'DOTNET_CLI_HOME', 'MSBuildSDKsPath', 'MSBUILD_EXE_PATH') {
+            'DOTNET_CLI_HOME', 'NUGET_HTTP_CACHE_PATH', 'MSBuildSDKsPath', 'MSBUILD_EXE_PATH', 'Version',
+            'VersionPrefix', 'VersionSuffix', 'PackageVersion', 'AssemblyVersion', 'FileVersion',
+            'InformationalVersion', 'ContinuousIntegrationBuild', 'Configuration', 'ArtifactsPath') {
             Set-Env $name $null
         }
     }
@@ -340,16 +390,31 @@ try {
     $userCliHome = $savedEnvironment['DOTNET_CLI_HOME'] ?? [System.Environment]::GetFolderPath('UserProfile')
     $userPackages = $savedEnvironment['NUGET_PACKAGES'] ?? (Join-Path ([System.Environment]::GetFolderPath(
         'UserProfile')) '.nuget/packages')
+    $userHttpCache = $savedEnvironment['NUGET_HTTP_CACHE_PATH'] ?? (Join-Path ([System.Environment]::GetFolderPath(
+        'LocalApplicationData')) 'NuGet/v3-cache')
     $userResolver = Join-Path $userCliHome ".dotnet/toolResolverCache/1/$ToolKey"
     $userResolverBefore = Get-FileState $userResolver
+    $userStateBefore = Get-UserStateFingerprint $userCliHome $userPackages $userHttpCache
     $documentsMailboxes = Join-Path ([System.Environment]::GetFolderPath('MyDocuments')) $PackageId
     $documentsBefore = Test-Path $documentsMailboxes
 
     # 1. Pack.
+    # The build has a package folder, a CLI home and an HTTP cache of its own, and writes under the scratch folder
+    # only (the reviewer, letter 121); the installations below have theirs, with the scratch feed as their only source.
     $step = 'PACK'
+    $build = Join-Path $scratch 'build'
+    Set-Env 'NUGET_PACKAGES' (Join-Path $build 'packages')
+    Set-Env 'DOTNET_CLI_HOME' (Join-Path $build 'clihome')
+    Set-Env 'NUGET_HTTP_CACHE_PATH' (Join-Path $build 'http-cache')
     $packed = Join-Path $scratch 'packed'
-    $packArguments = @('pack', (Join-Path $repositoryRoot "src/$PackageId"), '-c', 'Release', '-o', $packed,
-        '-p:ContinuousIntegrationBuild=true', '--nologo')
+    $project = Join-Path $repositoryRoot "src/$PackageId"
+    [xml]$projectXml = Get-Content (Join-Path $project "$PackageId.csproj") -Raw
+    $prefix = $projectXml.SelectSingleNode('/Project/PropertyGroup/VersionPrefix')?.InnerText
+    if (-not $prefix) { Fail "the project file has no VersionPrefix" }
+    $expectedVersion = $release ? $prefix : "$prefix-$Suffix"
+    $packStarted = [DateTime]::UtcNow
+    $packArguments = @('pack', $project, '-c', 'Release', '-o', $packed, '--artifacts-path',
+        (Join-Path $build 'artifacts'), '--disable-build-servers', '-p:ContinuousIntegrationBuild=true', '--nologo')
     if (-not $release) { $packArguments += "-p:VersionSuffix=$Suffix" }
     $result = Invoke-Child 'dotnet' $packArguments $repositoryRoot 600
     if ($result.ExitCode -ne 0) { Fail "dotnet pack failed: $($result.Lines -join ' | ')" }
@@ -357,7 +422,16 @@ try {
     if ($nupkg.Count -ne 1) { Fail "dotnet pack made $($nupkg.Count) packages" }
     $nupkg = $nupkg[0]
     $version = $nupkg.Name.Substring($PackageId.Length + 1, $nupkg.Name.Length - $PackageId.Length - 7)
-    Say "PACK $($nupkg.Name) commit=$($head.Substring(0, 7)) sdk=$((& dotnet --version))"
+    if ($version -ne $expectedVersion) { Fail "the package is $version, not $expectedVersion" }
+    $written = @(foreach ($folder in 'bin', 'obj') {
+            $path = Join-Path $project $folder
+            if (Test-Path $path) {
+                Get-ChildItem $path -Recurse -File -Force | Where-Object { $_.LastWriteTimeUtc -ge $packStarted }
+            }
+        })
+    if ($written.Count -gt 0) { Fail "the build wrote into the worktree: $($written[0].FullName)" }
+    $packSdk = (Invoke-Child 'dotnet' @('--version') $repositoryRoot 60).Lines[0]
+    Say "PACK $($nupkg.Name) commit=$($head.Substring(0, 7)) sdk=$packSdk, built under the scratch folder"
 
     $zip = [System.IO.Compression.ZipFile]::OpenRead($nupkg.FullName)
     try {
@@ -392,17 +466,19 @@ try {
         $step = 'PATHS'
         $machinePaths = @($repositoryRoot, $mainCheckout, [System.Environment]::GetFolderPath('UserProfile')) |
             ForEach-Object { $_; $_.Replace('\', '/'); $_.Replace('/', '\') } | Select-Object -Unique
+        # The deterministic build maps the repository to /_/ and the scratch build output to /_1/.
+        $mappedRoot = '^/_\d*/'
         $rawRoot = $RepositoryUrl.Replace('https://github.com/', 'https://raw.githubusercontent.com/')
         $expectedSourceLink = "$rawRoot/$head/*"
         foreach ($tfm in 'net8.0', 'net10.0') {
             $dll = Read-Entry $zip "tools/$tfm/any/$PackageId.dll"
             $codeView = @(Get-CodeViewPath $dll)
-            if ($codeView.Count -eq 0 -or @($codeView | Where-Object { -not $_.StartsWith('/_/') })) {
+            if ($codeView.Count -eq 0 -or @($codeView | Where-Object { $_ -notmatch $mappedRoot })) {
                 Fail "$tfm's dll names its pdb by a machine path"
             }
             if ((Find-Any @(Get-Texts $dll) $machinePaths) -ge 0) { Fail "$tfm's dll contains a machine path" }
             $facts = Get-PdbFacts (Read-Entry $zip "tools/$tfm/any/$PackageId.pdb")
-            if ($facts.Documents.Count -eq 0 -or @($facts.Documents | Where-Object { -not $_.StartsWith('/_/') })) {
+            if ($facts.Documents.Count -eq 0 -or @($facts.Documents | Where-Object { $_ -notmatch $mappedRoot })) {
                 Fail "$tfm's pdb names a source file by a machine path"
             }
             $map = ($facts.SourceLink | ConvertFrom-Json).documents
@@ -418,12 +494,10 @@ try {
             Say 'NAMES SKIPPED: FORGE_INTERCOM_FORBIDDEN_WORDS is not set (a local build)'
         }
         else {
-            # The package's metadata names the author and the copyright holder: the invariant's one exception.
-            $metadataNames = '(?s)<(authors|owners|copyright|dc:creator)>.*?</\1>'
             foreach ($name in @($zip.Entries | ForEach-Object FullName)) {
                 if ($name -eq 'logo.png') { continue }
                 $bytes = Read-Entry $zip $name
-                $texts = @(Get-Texts $bytes | ForEach-Object { $_ -replace $metadataNames, '' })
+                $texts = @(Get-Texts (Remove-AuthorMetadata $name $bytes))
                 if ($name.EndsWith('.pdb')) {
                     $facts = Get-PdbFacts $bytes
                     $texts += $facts.Documents
@@ -519,7 +593,8 @@ try {
         $lines = Invoke-Tool @('status') $repository
         $mailboxLine = Expect-Line $lines '^MAILBOX ' 'status'
         $mailbox = ($mailboxLine -replace '^MAILBOX ', '') -replace ' \([^)]*\)$', ''
-        if (-not [System.IO.Path]::GetFullPath($mailbox).StartsWith([System.IO.Path]::GetFullPath($mailboxes),
+        $mailboxesPrefix = [System.IO.Path]::GetFullPath($mailboxes) + [System.IO.Path]::DirectorySeparatorChar
+        if (-not [System.IO.Path]::GetFullPath($mailbox).StartsWith($mailboxesPrefix,
                 [StringComparison]::OrdinalIgnoreCase)) {
             Fail "the mailbox is outside the scratch folder: $mailbox"
         }
@@ -563,6 +638,9 @@ try {
         $reply = ($replyLine -split ' ')[1]
         Wait-WatcherLine $watch "^NEW $([regex]::Escape($reply))" 30 | Out-Null
         if (-not $watch.Process.WaitForExit(10000)) { Fail 'watch --once did not end after its NEW line' }
+        if ($watch.Process.ExitCode -ne 0) {
+            Fail "watch --once exited with $($watch.Process.ExitCode): $($watch.Errors.Result)"
+        }
         Expect-Line (Invoke-Tool @('wait', $request) $repository) "^REPLY $([regex]::Escape($reply))$" 'wait' |
             Out-Null
         foreach ($watcher in $watchers) { Stop-Child $watcher.Process }
@@ -575,8 +653,15 @@ try {
 
         # 8. The asset and the runtime that ran.
         $step = 'TARGET'
-        $loadedAsset = ($loaded.Dll.Replace('\', '/') -split '/tools/')[-1] -replace "/$PackageId\.dll$", ''
-        if ($loadedAsset -ne $asset) { Fail "the watcher ran tools/$loadedAsset, the resolver named tools/$asset" }
+        # The whole path, not only the part after tools/: another folder's copy of the asset must not pass (the
+        # reviewer, letter 121).
+        $loadedDll = [System.IO.Path]::GetFullPath($loaded.Dll)
+        if (-not [string]::Equals($loadedDll, $resolved, [StringComparison]::OrdinalIgnoreCase)) {
+            Fail 'the running watcher did not load the dll the scratch resolver selected'
+        }
+        if ((Get-Sha256 ([System.IO.File]::ReadAllBytes($loadedDll))) -ne $packageHashes[$tfm]) {
+            Fail 'the running watcher dll differs from the packed asset'
+        }
         if (-not $asset.StartsWith($target.Tfm)) { Fail "SDK $sdkUsed ran tools/$asset, not the $($target.Tfm) asset" }
         Say "TARGET sdk=$sdkUsed asset=tools/$asset runtime=$($loaded.Runtime)"
     }
@@ -609,13 +694,29 @@ try {
     $step = 'ISOLATION'
     if ((Get-FileState $userResolver) -ne $userResolverBefore) { Fail "the user's own resolver cache changed" }
     if (-not $documentsBefore -and (Test-Path $documentsMailboxes)) { Fail 'a mailbox root appeared in Documents' }
+    if ((Get-UserStateFingerprint $userCliHome $userPackages $userHttpCache) -ne $userStateBefore) {
+        Fail ("the user's own package folder, CLI home or HTTP cache changed during the run (another dotnet " +
+            'process may have written there: run it again)')
+    }
+    Say "ISOLATION the user's package folder, CLI home, resolver cache, HTTP cache and Documents as before the run"
 
     # 9. Into the feed, last.
     $step = 'FEED'
     New-Item -ItemType Directory $Output -Force | Out-Null
     $destination = Join-Path $Output $nupkg.Name
     if (Test-Path $destination) { Fail "$($nupkg.Name) is already in the feed; a version carries one content" }
-    [System.IO.File]::Copy($nupkg.FullName, $destination, $false)
+    # Under a name no NuGet client reads, then renamed without overwriting: the package appears whole, or not at all.
+    $temporary = Join-Path $Output ".$($nupkg.Name).$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [System.IO.File]::Copy($nupkg.FullName, $temporary, $false)
+        [System.IO.File]::Move($temporary, $destination, $false)
+    }
+    catch [System.IO.IOException] {
+        Fail "the package could not be put into the feed: $($_.Exception.Message)"
+    }
+    finally {
+        if (Test-Path $temporary) { Remove-Item $temporary -Force -ErrorAction SilentlyContinue }
+    }
     Say "FEED $destination"
     Say "DONE $($nupkg.Name)"
     $exitCode = 0
