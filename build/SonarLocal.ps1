@@ -200,8 +200,9 @@ if (-not (Test-Path $sarifDir)) {
     exit 2
 }
 
-$findings = Read-Findings
-$new = @($findings | Where-Object { Test-OnChangedLine $changed $_.Path $_.StartLine $_.EndLine })
+# Wrapped: a function's empty array comes back as $null, which has no Count under strict mode.
+$findings = @(Read-Findings)
+$new =@($findings | Where-Object { Test-OnChangedLine $changed $_.Path $_.StartLine $_.EndLine })
 $shown = if ($All) { $findings } else { $new }
 $shown = @($shown | Sort-Object Path, StartLine, Rule)
 
