@@ -1251,3 +1251,17 @@ trial checks the value and the guide's sentence. Her answers: `--update` complet
 `none` stored as `""`; no default with the `none` kit, and a recorded value kept across a kit change; no template
 change (`requester.md` covers a fallback that cannot be started), the migration naming `KEPT`; a forbidden word that
 is a part of the default text would stop the pack, so one test pins the default and the others use neutral values.
+
+### 23.8 What was built
+
+- `InitCommand`: the record read and the kits resolved before the settings are merged; `MergeFallbackReviewer` (the
+  file's value stands, `""` too; an option against a different value is a wrong call, compared after
+  `Settings.FallbackReviewerOf`; a missing or `null` key gets the option's value, `none` as `""`, else the
+  `claude-code` kit's default); the comment error gives each missing top-level key's JSON line. The default is
+  `GeneratedFiles.ClaudeCodeFallbackReviewer`. No template changed.
+- The README (the status line, "If the reviewer does not answer" with the two ways to switch it off, the settings row,
+  `init`'s usage and table), `VersionPrefix` 0.1.2 and its release notes; `tools/pack.ps1`'s installed trial checks
+  the value the first `init` writes and the guide's sentence that names it.
+- Checked: 415 tests on net8.0 and net10.0 (18 new, four changed to the new default); four mutants caught (the kit
+  ignored by the merge, no conflict on a different option, a `null` taken as set, the option compared without the
+  file's normalisation); `tools/pack.ps1 -Suffix local.1` passed on both targets with the new check.

@@ -585,6 +585,14 @@ try {
         $step = 'COMMANDS'
         $lines = Invoke-Tool @('init') $repository
         if (@($lines | Where-Object { $_ -match '^(CONFLICT|ERROR|KEPT)\b' })) { Fail "init: $($lines -join ' | ')" }
+        # The fallback reviewer the claude-code kit writes, and the guide's sentence that names it (plan, 23.5).
+        $settingsFile = Join-Path $repository 'forge-intercom.json'
+        $fallback = (Get-Content -Raw -LiteralPath $settingsFile | ConvertFrom-Json).fallbackReviewer
+        if ($fallback -notlike 'a Fable subagent, *') { Fail "init wrote fallbackReviewer '$fallback'" }
+        $guide = Get-Content -Raw -LiteralPath (Join-Path $repository 'AI/Forge.AI.InterCom/requester.md')
+        if (-not $guide.Contains("The fallback reviewer is $fallback.")) {
+            Fail 'requester.md does not name the fallback reviewer init wrote'
+        }
         $lines = Invoke-Tool @('init', '--update') $repository
         if (@($lines | Where-Object { $_ -match '^(WROTE|UPDATED|KEPT|REMOVED|CONFLICT|ERROR)\b' })) {
             Fail "init --update changed something: $($lines -join ' | ')"
@@ -609,7 +617,8 @@ try {
         $reply = ($replyLine -split ' ')[1]
         Expect-Line (Invoke-Tool @('wait', $request) $repository) "^REPLY $([regex]::Escape($reply))$" 'wait' |
             Out-Null
-        Say "COMMANDS init, init --update (UNCHANGED), status, send, respond --receipt, respond --reply, wait: REPLY"
+        Say ("COMMANDS init (the fallback reviewer), init --update (UNCHANGED), status, send, respond --receipt, " +
+            "respond --reply, wait: REPLY")
 
         # 7. The watchers, as processes, with short times.
         $step = 'WATCHERS'

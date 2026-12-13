@@ -513,7 +513,8 @@ public sealed class InitCommandTests : IDisposable
 
         code.ShouldBe(ExitCodes.WrongCall);
         lines.Single().ShouldContain(
-            "has comments or trailing commas, which a rewrite would drop: add mailboxName by hand");
+            "has comments or trailing commas, which a rewrite would drop: add mailboxName, fallbackReviewer by hand " +
+            "(e.g. \"mailboxName\": \"Sample\"; \"fallbackReviewer\": ");
         Read("forge-intercom.json").ShouldBe(text);
     }
 
@@ -521,7 +522,8 @@ public sealed class InitCommandTests : IDisposable
     public async Task Settings_Complete_ShouldStayAsTheyAre()
     {
         const string text = "{\n  // Ours.\n  \"requester\": { \"id\": \"alpha\", \"name\": \"Alpha\" },\n" +
-            "  \"reviewer\": { \"id\": \"beta\", \"name\": \"Beta\" },\n  \"mailboxName\": \"Other\",\n}\n";
+            "  \"reviewer\": { \"id\": \"beta\", \"name\": \"Beta\" },\n  \"mailboxName\": \"Other\",\n" +
+            "  \"fallbackReviewer\": \"\",\n}\n";
         File.WriteAllText(RepoPath("forge-intercom.json"), text);
 
         var (code, lines) = await Init();
@@ -962,7 +964,7 @@ public sealed class InitCommandTests : IDisposable
     [Fact]
     public async Task WithoutAFallbackReviewer_TheRequesterGuide_ShouldBeTheOneTheToolWroteBeforeIt()
     {
-        await InitializedAsync();
+        await InitializedAsync("--fallback-reviewer", "none");
 
         Read(Requester).ShouldBe(BeforeTheFallback());
     }
@@ -1041,7 +1043,7 @@ public sealed class InitCommandTests : IDisposable
     }
 
     [Theory]
-    [InlineData(null)]
+    [InlineData("")]
     [InlineData("a helper agent of the requester's CLI")]
     public async Task TheRequesterGuide_WithOrWithoutAFallback_ShouldCloseTheGateUntilAPersonOrAModelOpensIt(
         string? fallback)
@@ -1064,9 +1066,9 @@ public sealed class InitCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task AFallbackReviewerSetAndRemoved_ShouldChangeTheRequesterGuideAlone_AndBringItBack()
+    public async Task AFallbackReviewerSetAndSwitchedOff_ShouldChangeTheRequesterGuideAlone_AndBringItBack()
     {
-        await InitializedAsync();
+        await InitializedAsync("--fallback-reviewer", "none");
         string[] others = [Protocol, Reviewer, Codex, Watch, Start];
         var before = others.ToDictionary(path => path, Read);
         var readme = File.ReadAllText(Readme);
@@ -1092,7 +1094,7 @@ public sealed class InitCommandTests : IDisposable
 
         File.ReadAllText(Readme).ShouldBe(readme);
 
-        SetFallbackReviewer(null);
+        SetFallbackReviewer(string.Empty);
         (code, lines) = await Init("--update");
 
         code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
@@ -1104,5 +1106,177 @@ public sealed class InitCommandTests : IDisposable
         }
 
         File.ReadAllText(Readme).ShouldBe(readme);
+    }
+
+    // Plan, chapter 23: a fallback reviewer by default with the claude-code kit.
+
+    private JsonNode? FallbackInSettings() => JsonNode.Parse(Read("forge-intercom.json"))!["fallbackReviewer"];
+
+    private string SettingsLine(string how) => $"SETTINGS {Path.Combine(_repo, "forge-intercom.json")} {how}";
+
+    [Fact]
+    public async Task FirstInit_WithTheClaudeCodeKit_ShouldWriteTheFableSubagentAsTheFallbackReviewer()
+    {
+        await InitializedAsync();
+
+        FallbackInSettings()!.GetValue<string>()
+            .ShouldBe("a Fable subagent, started with Claude Code's Agent tool and model \"fable\"");
+        Read(Requester).ShouldContain(
+            "The fallback reviewer is a Fable subagent, started with Claude Code's Agent tool and model \"fable\".");
+    }
+
+    [Fact]
+    public async Task FirstInit_WithoutTheClaudeCodeKit_ShouldWriteNoFallbackReviewer()
+    {
+        await InitializedAsync("--requester-kit", "none");
+
+        FallbackInSettings().ShouldBeNull();
+        Read(Requester).ShouldBe(BeforeTheFallback());
+    }
+
+    [Theory]
+    [InlineData("claude-code")]
+    [InlineData("none")]
+    public async Task TheFallbackReviewerOption_ShouldBeWrittenWithEitherKit(string kit)
+    {
+        await InitializedAsync("--requester-kit", kit, "--fallback-reviewer", "  a helper agent\t");
+
+        FallbackInSettings()!.GetValue<string>().ShouldBe("a helper agent");
+        Read(Requester).ShouldContain("The fallback reviewer is a helper agent.");
+    }
+
+    [Fact]
+    public async Task TheFallbackReviewerOption_None_ShouldWriteAnEmptyValueThatAnUpdateKeeps()
+    {
+        await InitializedAsync("--fallback-reviewer", "none");
+        FallbackInSettings()!.GetValue<string>().ShouldBe(string.Empty);
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines.ShouldContain(SettingsLine("unchanged"));
+        FallbackInSettings()!.GetValue<string>().ShouldBe(string.Empty);
+        Read(Requester).ShouldBe(BeforeTheFallback());
+    }
+
+    [Theory]
+    [InlineData("a helper\nagent")]
+    [InlineData("a {{helper}} agent")]
+    public async Task TheFallbackReviewerOption_WhenNotValid_ShouldBeAWrongCallThatWritesNothing(string value)
+    {
+        var (code, lines) = await Init("--fallback-reviewer", value);
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.Single().ShouldContain("fallbackReviewer is not valid");
+        File.Exists(RepoPath("forge-intercom.json")).ShouldBeFalse();
+        File.Exists(RepoPath(Requester)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task TheFallbackReviewerOption_WhenTooLong_ShouldBeAWrongCall()
+    {
+        var (code, lines) = await Init("--fallback-reviewer", new string('a', Settings.MaxFallbackReviewerLength + 1));
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.Single().ShouldContain("fallbackReviewer is not valid");
+    }
+
+    [Theory]
+    [InlineData("a helper agent", "a helper agent")]
+    [InlineData(" a helper agent\t", "a helper agent")]
+    [InlineData("", "none")]
+    public async Task TheFallbackReviewerOption_SameAsTheFile_ShouldPass(string inFile, string option)
+    {
+        await InitializedAsync();
+        SetFallbackReviewer(inFile);
+
+        var (code, lines) = await Init("--update", "--fallback-reviewer", option);
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines.ShouldContain(SettingsLine("unchanged"));
+    }
+
+    [Theory]
+    [InlineData("a helper agent", "another agent")]
+    [InlineData("", "a helper agent")]
+    [InlineData("a helper agent", "none")]
+    public async Task TheFallbackReviewerOption_AgainstTheFile_ShouldBeAWrongCall(string inFile, string option)
+    {
+        await InitializedAsync();
+        SetFallbackReviewer(inFile);
+
+        var (code, lines) = await Init("--update", "--fallback-reviewer", option);
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.Single().ShouldContain($"says fallbackReviewer is '{inFile}'. The file decides");
+        FallbackInSettings()!.GetValue<string>().ShouldBe(inFile);
+    }
+
+    [Fact]
+    public async Task Update_WithTheKeyMissing_ShouldCompleteItAndRenderTheGuide()
+    {
+        await InitializedAsync("--fallback-reviewer", "none");
+        SetFallbackReviewer(null);
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines.ShouldContain(SettingsLine("completed: fallbackReviewer"));
+        Starting(lines, "UPDATED ").ShouldBe([$"UPDATED {Requester}"]);
+        FallbackInSettings()!.GetValue<string>().ShouldBe(GeneratedFiles.ClaudeCodeFallbackReviewer);
+    }
+
+    [Fact]
+    public async Task Update_WithANullValue_ShouldTakeItAsMissing()
+    {
+        await InitializedAsync("--fallback-reviewer", "none");
+        var settings = JsonNode.Parse(Read("forge-intercom.json"))!.AsObject();
+        settings["fallbackReviewer"] = null;
+        File.WriteAllText(RepoPath("forge-intercom.json"), settings.ToJsonString());
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines.ShouldContain(SettingsLine("completed: fallbackReviewer"));
+        FallbackInSettings()!.GetValue<string>().ShouldBe(GeneratedFiles.ClaudeCodeFallbackReviewer);
+    }
+
+    [Fact]
+    public async Task Update_OnARecordWithoutTheClaudeCodeKit_ShouldFollowTheKitItResolves()
+    {
+        // The reviewer, letter 48: the kit is resolved once, before the settings are merged.
+        await InitializedAsync("--requester-kit", "none");
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines.ShouldContain(SettingsLine("unchanged"));
+        FallbackInSettings().ShouldBeNull();
+
+        (code, lines) = await Init("--update", "--requester-kit", "claude-code");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines.ShouldContain(SettingsLine("completed: fallbackReviewer"));
+        lines.ShouldContain($"WROTE {Watch}");
+        lines.ShouldContain($"UPDATED {Requester}");
+        FallbackInSettings()!.GetValue<string>().ShouldBe(GeneratedFiles.ClaudeCodeFallbackReviewer);
+        Read(Requester).ShouldContain("The fallback reviewer is a Fable subagent");
+    }
+
+    [Fact]
+    public async Task Settings_WithComments_AndOnlyTheFallbackReviewerMissing_ShouldNameItsLineReadyToCopy()
+    {
+        const string text = "{\n  // Ours.\n  \"requester\": { \"id\": \"alpha\", \"name\": \"Alpha\" },\n" +
+            "  \"reviewer\": { \"id\": \"beta\", \"name\": \"Beta\" },\n  \"mailboxName\": \"Other\",\n}\n";
+        File.WriteAllText(RepoPath("forge-intercom.json"), text);
+        var before = File.ReadAllBytes(RepoPath("forge-intercom.json"));
+
+        var (code, lines) = await Init();
+
+        code.ShouldBe(ExitCodes.WrongCall);
+        lines.Single().ShouldContain("add fallbackReviewer by hand (e.g. \"fallbackReviewer\": " +
+            "\"a Fable subagent, started with Claude Code's Agent tool and model \\\"fable\\\"\"), " +
+            "and run init again.");
+        File.ReadAllBytes(RepoPath("forge-intercom.json")).ShouldBe(before);
     }
 }

@@ -13,14 +13,14 @@
 		<ToolCommandName>forge-intercom</ToolCommandName>
 		<PackageId>Forge.AI.InterCom</PackageId>
 		<!-- A release is VersionPrefix alone; a local build adds VersionSuffix local.<n> (plan, chapter 19.3). -->
-		<VersionPrefix>0.1.1</VersionPrefix>
+		<VersionPrefix>0.1.2</VersionPrefix>
 		<Title>Forge.AI.InterCom: letters between two AI agents in a shared mailbox.</Title>
 		<Description>A .NET tool for a requester and a reviewer AI agent that exchange letters in a shared local mailbox: the requester sends a plan or a finished change, the reviewer acknowledges it, reports progress and answers, and every deadline is decided by the publish time in the letters.</Description>
 		<PackageTags>AI;agents;review;mailbox;Claude Code;Codex</PackageTags>
 		<PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
 		<PackageIcon>logo.png</PackageIcon>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
-		<PackageReleaseNotes>The requester's first letter in a session waits for the person's word: its guide keeps a gate that only the person's word or a receipt or reply of this session opens. status shows the reviewer's inbox (a new INBOX line); WATCH and INBOX say "running instance=unknown" for a held lock without a readable instance file. init writes the reviewer's start script (start_codex_intercom.bat) with the codex kit.</PackageReleaseNotes>
+		<PackageReleaseNotes>A fallback reviewer by default: with the claude-code kit, init writes "a Fable subagent, started with Claude Code's Agent tool and model &quot;fable&quot;" into forge-intercom.json when the file names none, and init --update completes it in a repository set up earlier. --fallback-reviewer sets another one, or none (an empty value, which stays). A value the file has is changed in the file.</PackageReleaseNotes>
 		<PackageProjectUrl>https://github.com/JZO001/Forge.AI.InterCom</PackageProjectUrl>
 		<RepositoryUrl>https://github.com/JZO001/Forge.AI.InterCom</RepositoryUrl>
 		<RepositoryType>git</RepositoryType>

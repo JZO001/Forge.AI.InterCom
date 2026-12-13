@@ -229,7 +229,7 @@ internal sealed partial record Settings
 
     /// <summary>The fallback reviewer as written, line breaks refused before the padding of spaces and tabs is
     /// trimmed: a trim would hide a leading or trailing one (the reviewer, letter 130).</summary>
-    private static string? FallbackReviewerOf(string? value)
+    internal static string? FallbackReviewerOf(string? value)
     {
         if (value is not null && value.Any(IsLineBreak))
         {

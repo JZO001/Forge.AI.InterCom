@@ -34,7 +34,7 @@ tool makes the exchange reliable:
   best;
 - the times and numbers are the same whatever the machine's culture, and the output is UTF-8.
 
-> **Status: 0.1.1.** Both sides work and are tested: the requester's `send`, `wait`, `watch`,
+> **Status: 0.1.2.** Both sides work and are tested: the requester's `send`, `wait`, `watch`,
 > `status`, `read` and `next`, the reviewer's `respond`, `inbox` and `pending`, and `init`, which sets a repository
 > up. What comes next: see [Roadmap](#roadmap).
 
@@ -280,7 +280,8 @@ after `NO-RECEIPT`, and tells the person that the reviewer was not asked.
 ### If the reviewer does not answer
 
 With `fallbackReviewer` set in `forge-intercom.json`, the requester's guide (`requester.md`) names a fallback
-reviewer: with the gate closed (above), after `NO-RECEIPT` or `NO-REPLY`, and for every request while `status` says
+reviewer. With the `claude-code` kit, `init` sets it when the file names none: `a Fable subagent, started with Claude
+Code's Agent tool and model "fable"`, so a code review still happens when the reviewer is not there. With it set, with the gate closed (above), after `NO-RECEIPT` or `NO-REPLY`, and for every request while `status` says
 `QUIET`, the requester gives the same letter to it and goes on with its answer, instead of going on alone. The rule is the requester's alone: the
 reviewer's guides and the protocol do not change, and the fallback's answer does not go into the mailbox, where every
 answer is the reviewer's (the request stays expired, and counts toward `QUIET`). The requester reads the unread
@@ -288,8 +289,19 @@ letters first, uses a reviewer's answer that is already there, works a later one
 environment offers; neither opinion stands in for a person's approval.
 
 The tool does not start the fallback reviewer: it prints `NO-RECEIPT`, `NO-REPLY` and `QUIET` as before, and the
-requester acts on its guide. After setting or removing the key, `init --update` renders `requester.md` again
-(`UPDATED`); a `requester.md` changed by hand is `KEPT` with its old text until it is deleted.
+requester acts on its guide. After changing the key, `init --update` renders `requester.md` again (`UPDATED`); a
+`requester.md` changed by hand is `KEPT` with its old text until it is deleted.
+
+**Another fallback reviewer, or none:**
+- where the key is missing (a first `init`, or a repository set up before 0.1.2 and not updated yet):
+  `init --fallback-reviewer "<who and how>"`, or `init --update --fallback-reviewer none` for none, which writes
+  `"fallbackReviewer": ""`;
+- where a value is set already: change it in `forge-intercom.json` (`""` for none), then run `init --update`. The
+  option does not change a value the file has: the file decides.
+
+Deleting the key does not switch it off: the next `init --update` with the `claude-code` kit writes the default again.
+`init --update` in a repository set up before 0.1.2 completes the missing key the same way (`SETTINGS … completed:
+fallbackReviewer`).
 
 ## The publish time, explained
 
@@ -407,7 +419,7 @@ optional. A `FORGE_INTERCOM_*` environment variable overrides each one the comma
 | `settleSeconds` | 3 | `FORGE_INTERCOM_SETTLE_SECONDS` | How long an unmarked letter must stay unchanged before `watch` or `inbox` reports it. 0 is allowed. |
 | `replaceSeconds` | 10 | `FORGE_INTERCOM_REPLACE_SECONDS` | How long `--replace` waits for the running watcher to go. At least two polls. |
 | `stuckSeconds` | 30 | `FORGE_INTERCOM_STUCK_SECONDS` | How long a blocked lock or an unreadable letter may last before `MAILBOX-ERROR`. |
-| `fallbackReviewer` | empty: none | — | Whom the requester asks when the reviewer does not answer (see [If the reviewer does not answer](#if-the-reviewer-does-not-answer)), as its guide names it, e.g. a subagent of the requester's CLI. One line, at most 200 characters; spaces and tabs at either end are trimmed, a line break anywhere is refused. Only the generated `requester.md` uses it: after setting or removing it, run `init --update`. |
+| `fallbackReviewer` | empty: none; `init` writes one (below) | — | Whom the requester asks when the reviewer does not answer (see [If the reviewer does not answer](#if-the-reviewer-does-not-answer)), as its guide names it, e.g. a subagent of the requester's CLI. One line, at most 200 characters; spaces and tabs at either end are trimmed, a line break anywhere is refused. Only the generated `requester.md` uses it: after changing it, run `init --update`. With the `claude-code` kit, `init` writes `a Fable subagent, started with Claude Code's Agent tool and model "fable"` when the key is missing; `""` is none, and stays. |
 
 The rules:
 - Numbers use a dot for decimals, whatever the machine's culture.
@@ -432,15 +444,15 @@ dotnet forge-intercom <command> [--root <folder>] [--as <id>]
 
 ```text
 init [--requester <id>] [--requester-name <name>] [--reviewer <id>] [--reviewer-name <name>]
-     [--requester-kit claude-code|none] [--reviewer-kit codex|none]
-init --update
+     [--requester-kit claude-code|none] [--reviewer-kit codex|none] [--fallback-reviewer <text>|none]
+init --update [the same options]
 ```
 
 Run it at the repository's root (or give `--root`). It writes:
 
 | File | What it is |
 | --- | --- |
-| `forge-intercom.json` | The settings: the two ids and names, and the mailbox's name, written in explicitly so every worktree uses the same mailbox. Your file: `init` only adds a missing key, never changes one, and never rewrites a file with comments or trailing commas. |
+| `forge-intercom.json` | The settings: the two ids and names, and the mailbox's name, written in explicitly so every worktree uses the same mailbox; with the `claude-code` kit also the fallback reviewer (`--fallback-reviewer`, by default a Fable subagent; see [If the reviewer does not answer](#if-the-reviewer-does-not-answer)). Your file: `init` only adds a missing key, never changes one, and never rewrites a file with comments or trailing commas. |
 | `AI/Forge.AI.InterCom/protocol.md` | The protocol, for both sides. |
 | `AI/Forge.AI.InterCom/requester.md`, `reviewer.md` | What each side does. |
 | `.claude/commands/forge-intercom.watch.md` | The `claude-code` kit: the requester's watch under Claude Code's Monitor. |

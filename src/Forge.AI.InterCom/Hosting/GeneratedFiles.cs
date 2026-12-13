@@ -20,6 +20,13 @@ internal static class GeneratedFiles
     public const string CodexKit = "codex";
     public const string NoKit = "none";
 
+    /// <summary>
+    /// The fallback reviewer <c>init</c> writes with the <c>claude-code</c> kit when the settings name none (plan,
+    /// chapter 23: the maintainer's decision, a code review also when the reviewer is not there).
+    /// </summary>
+    public const string ClaudeCodeFallbackReviewer =
+        "a Fable subagent, started with Claude Code's Agent tool and model \"fable\"";
+
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false,
         throwOnInvalidBytes: true);

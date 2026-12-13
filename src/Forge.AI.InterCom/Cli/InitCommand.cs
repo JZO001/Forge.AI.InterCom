@@ -19,11 +19,12 @@ internal static class InitCommand
 {
     public const string Usage =
         "init [--requester <id>] [--requester-name <name>] [--reviewer <id>] [--reviewer-name <name>] " +
-        "[--requester-kit claude-code|none] [--reviewer-kit codex|none] [--update]";
+        "[--requester-kit claude-code|none] [--reviewer-kit codex|none] [--fallback-reviewer <text>|none] [--update]";
 
     /// <summary>The options that take a value.</summary>
     public static readonly string[] Valued =
-        ["requester", "requester-name", "reviewer", "reviewer-name", "requester-kit", "reviewer-kit"];
+        ["requester", "requester-name", "reviewer", "reviewer-name", "requester-kit", "reviewer-kit",
+            "fallback-reviewer"];
 
     /// <summary>How long a second <c>init</c> on the same root waits for the first.</summary>
     private static readonly TimeSpan RootLockWait = TimeSpan.FromSeconds(30);
@@ -36,7 +37,7 @@ internal static class InitCommand
         var options = new InitOptions(
             arguments.Value("requester"), arguments.Value("requester-name"), arguments.Value("reviewer"),
             arguments.Value("reviewer-name"), arguments.Value("requester-kit"), arguments.Value("reviewer-kit"),
-            arguments.Flag("update"));
+            arguments.Value("fallback-reviewer"), arguments.Flag("update"));
         var root = arguments.Value("root");
         if (arguments.Value("as") is not null)
         {
@@ -91,7 +92,7 @@ internal static class InitCommand
 
     private sealed record InitOptions(
         string? RequesterId, string? RequesterName, string? ReviewerId, string? ReviewerName, string? RequesterKit,
-        string? ReviewerKit, bool Update);
+        string? ReviewerKit, string? FallbackReviewer, bool Update);
 
     private enum Change
     {
@@ -131,15 +132,8 @@ internal static class InitCommand
                     $"into {settingsPath} first.");
             }
 
-            var merge = MergeSettings(settingsPath);
-            var settings = Settings.Load(merge.Text, settingsPath, _ => null);
-
-            // The run's own waits follow the machine's settings, as every command's do; only the rendering ignores
-            // the environment.
-            var located = Settings.Load(merge.Text, settingsPath, context.Environment);
-            Stuck = located.Stuck;
-
-            // 2. The record, and what this run is.
+            // 2. The record, and what this run is: the kits are resolved once, before the settings are merged, as
+            // the requester's kit decides the fallback reviewer's default (plan, 23.2).
             var recordPath = Path.Combine(root, GeneratedFiles.RecordPath.Replace('/', Path.DirectorySeparatorChar));
             GeneratedFiles.CheckNoLink(root, GeneratedFiles.RecordPath);
             var record = InitRecord.Read(recordPath);
@@ -157,6 +151,14 @@ internal static class InitCommand
                 GeneratedFiles.ClaudeCodeKit, "--requester-kit");
             var reviewerKit = Kit(options.ReviewerKit ?? record?.ReviewerKit ?? GeneratedFiles.CodexKit,
                 GeneratedFiles.CodexKit, "--reviewer-kit");
+
+            var merge = MergeSettings(settingsPath, requesterKit);
+            var settings = Settings.Load(merge.Text, settingsPath, _ => null);
+
+            // The run's own waits follow the machine's settings, as every command's do; only the rendering ignores
+            // the environment.
+            var located = Settings.Load(merge.Text, settingsPath, context.Environment);
+            Stuck = located.Stuck;
 
             // 3. Every file decided before anything is written; a conflict writes nothing.
             var values = Templates.Values(settings, settings.MailboxName!);
@@ -246,7 +248,7 @@ internal static class InitCommand
                 : throw InterComException.WrongCall($"{option} {value}: {kit} or {GeneratedFiles.NoKit}.");
 
         /// <summary>The settings file's new text (null: unchanged), and how it changed (plan, chapter 18.5).</summary>
-        private SettingsMerge MergeSettings(string path)
+        private SettingsMerge MergeSettings(string path, string requesterKit)
         {
             GeneratedFiles.CheckNoLink(root, Settings.FileName);
             var existing = GeneratedFiles.ReadTextShared(path);
@@ -274,6 +276,7 @@ internal static class InitCommand
                 added.Add("mailboxName");
             }
 
+            MergeFallbackReviewer(node, requesterKit, options.FallbackReviewer, added, path);
             if (added.Count == 0)
             {
                 return new SettingsMerge(existing, existing, null, []);
@@ -283,8 +286,7 @@ internal static class InitCommand
             {
                 throw InterComException.WrongCall(
                     $"{path} has comments or trailing commas, which a rewrite would drop: add " +
-                    $"{string.Join(", ", added)} by hand " +
-                    $"(e.g. \"mailboxName\": \"{node["mailboxName"]}\"), and run init again.");
+                    $"{string.Join(", ", added)} by hand ({HandLines(node, added)}), and run init again.");
             }
 
             // The relaxed encoder keeps the user's values as they wrote them ("á", "'"), not \u-escaped.
@@ -320,6 +322,52 @@ internal static class InitCommand
             part[key] = chosen;
             added.Add($"{participant}.{key}");
             return chosen;
+        }
+
+        /// <summary>
+        /// The fallback reviewer (plan, chapter 23): the file's value stands, an empty one too (the explicit "none");
+        /// an option against a different value is a wrong call, compared after the file's normalisation. A missing
+        /// key (absent, or null) gets the option's value (<c>none</c>: empty), else the <c>claude-code</c> kit's
+        /// default; with another kit and no option it stays missing.
+        /// </summary>
+        private static void MergeFallbackReviewer(JsonObject node, string requesterKit, string? option,
+            List<string> added, string path)
+        {
+            const string key = "fallbackReviewer";
+            var wanted = option is null ? null
+                : option == GeneratedFiles.NoKit ? string.Empty
+                : Settings.FallbackReviewerOf(option);
+            if (node[key] is JsonValue present && present.TryGetValue<string>(out var value))
+            {
+                if (wanted is not null && wanted != Settings.FallbackReviewerOf(value))
+                {
+                    throw InterComException.WrongCall(
+                        $"--fallback-reviewer {option}: {path} says {key} is '{value}'. The file decides: change " +
+                        "it there (an empty value switches the fallback reviewer off).");
+                }
+
+                return;
+            }
+
+            var chosen = wanted ??
+                (requesterKit == GeneratedFiles.ClaudeCodeKit ? GeneratedFiles.ClaudeCodeFallbackReviewer : null);
+            if (chosen is not null)
+            {
+                node[key] = chosen;
+                added.Add(key);
+            }
+        }
+
+        /// <summary>The lines a hand edit adds to a settings file with comments: each missing top-level key as JSON,
+        /// ready to copy (the reviewer, letter 48); a participant's key by its name.</summary>
+        private static string HandLines(JsonObject node, List<string> added)
+        {
+            var options = new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+            var lines = added
+                .Where(key => !key.Contains('.', StringComparison.Ordinal))
+                .Select(key => $"\"{key}\": {node[key]!.ToJsonString(options)}")
+                .ToList();
+            return lines.Count == 0 ? $"e.g. {string.Join(", ", added)}" : "e.g. " + string.Join("; ", lines);
         }
 
         /// <summary>Whether the text is more than plain JSON: comments, or trailing commas.</summary>
