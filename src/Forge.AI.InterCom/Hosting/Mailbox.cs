@@ -375,7 +375,7 @@ internal sealed class Mailbox
                 return ("KEPT", "a folder is in its place");
             case DiskKind.NotUtf8:
                 return ("KEPT", "not written by forge-intercom");
-            case DiskKind.File when !existing.Text!.StartsWith(Templates.ReadmeMarker, StringComparison.Ordinal):
+            case DiskKind.File when !IsTheTools(existing.Text!):
                 return ("KEPT", "not written by forge-intercom");
             case DiskKind.File when existing.Text == GeneratedFiles.Normalise(text):
                 return ("UNCHANGED", null);
@@ -412,6 +412,14 @@ internal sealed class Mailbox
                 TryDelete(temporary);
             }
         }
+    }
+
+    /// <summary>Whether a normalised README text is the tool's: its whole first line is the marker (the reviewer,
+    /// letter 111), so a first line that only starts with it is a person's.</summary>
+    private static bool IsTheTools(string text)
+    {
+        var end = text.IndexOf('\n', StringComparison.Ordinal);
+        return (end < 0 ? text : text[..end]) == Templates.ReadmeMarker;
     }
 
     /// <summary>A file's first line, read while others may write or rename it; not readable if it fails now.</summary>

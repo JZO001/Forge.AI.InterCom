@@ -421,7 +421,7 @@ chosen kit: `ADD-LINE AGENTS.md: …` for Codex, `ADD-LINE CLAUDE.md: …` for C
   right before it changes it, and before every retry of a rename that another program holds back, so an editor's
   change is kept; its reads never make an editor's save fail;
 - two `init` runs on one repository wait for each other; the mailbox's `README.md` is replaced only while its first
-  line is the tool's marker: remove that line to make it yours.
+  line is the tool's marker and nothing else: remove that line to make it yours.
 
 ### The requester's commands
 

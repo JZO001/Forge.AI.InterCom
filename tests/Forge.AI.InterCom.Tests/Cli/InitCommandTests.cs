@@ -720,6 +720,17 @@ public sealed class InitCommandTests : IDisposable
         (await Init("--update")).Lines.ShouldContain($"KEPT {Readme}: a folder is in its place");
     }
 
+    [Fact]
+    public async Task AMailboxReadmeWhoseFirstLineOnlyStartsWithTheMarker_ShouldBeLeftAlone()
+    {
+        Directory.CreateDirectory(_box);
+        var text = Templates.ReadmeMarker + " kept by us\n# Our notes\n";
+        File.WriteAllText(Readme, text);
+
+        (await Init()).Lines.ShouldContain($"KEPT {Readme}: not written by forge-intercom");
+        File.ReadAllText(Readme).ShouldBe(text);
+    }
+
     /// <summary>
     /// The reviewer's case (letter 105): a foreign handle holds the replacing rename back; meanwhile an editor saves
     /// the target; the handle goes. The "editor" saves only once init's temporary file is there, that is, after
