@@ -39,8 +39,11 @@
     -->
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
 
-    <!-- Sonar leaves the test projects out of its analysis, and so does the check. -->
-    <SonarLocalAnalyzed Condition="!$(MSBuildProjectDirectory.Replace('\', '/').Contains('/tests/'))">true</SonarLocalAnalyzed>
+    <!--
+      Sonar leaves the test projects out of its analysis, and so does the check: a project whose name ends with .Tests.
+      The name, not the folder: a worktree under a folder named tests would analyse nothing.
+    -->
+    <SonarLocalAnalyzed Condition="!$(MSBuildProjectName.EndsWith('.Tests'))">true</SonarLocalAnalyzed>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(SonarLocalAnalyzed)' == 'true'">

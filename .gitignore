@@ -433,3 +433,6 @@ AI/.kb/
 
 # The local Sonar check's build folder and reports (build/SonarLocal.ps1)
 /.sonarlocal/
+
+# The reports of /code.review (.claude/commands/code.review.md): never committed
+/codereviews/

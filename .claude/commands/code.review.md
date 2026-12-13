@@ -16,7 +16,8 @@ Write everything into a single markdown file, save it into the solution root dir
 
 ## In this repository
 
-Taken over from the maintainer's shared commands on 2026-12-13, with these additions:
+Taken over from the maintainer's shared commands on 2026-12-13, with these additions; they win over the text above
+(nothing is changed or committed during the review):
 
 * **The project requirements are the knowledge base**: `AGENTS.md` and the files its knowledge-base map names for the
   code reviewed, and `docs/plan.md` for the protocol - read them first. A decision recorded there is the

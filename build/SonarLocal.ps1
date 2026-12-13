@@ -15,7 +15,9 @@
     since the branch left its base, or in a file git does not track yet. That is the Sonar rules' bugs, vulnerabilities
     and code smells, and - as a Sonar server imports them - every other analyzer's warnings and suggestions (CA*, IDE*).
     A finding counts as new when any line it covers changed: Sonar reports a constructor with one parameter too many on
-    the whole constructor, although only the parameter's line changed.
+    the whole constructor, although only the parameter's line changed. Its related locations in the same file count
+    too: a method's cognitive complexity (S3776) is reported on the method's name, and the lines that add to it are
+    related locations.
 
     What it cannot do is what only a server does: the duplication count, the coverage, the review of a security
     hotspot, and the quality gate's own ratios. Taken over from the maintainer's other repositories on 2026-12-13,
@@ -101,14 +103,26 @@ function Get-ChangedLines([string] $mergeBase) {
     return $changed
 }
 
-function Test-OnChangedLine($changed, [string] $path, [int] $startLine, [int] $endLine) {
-    if (-not $changed.ContainsKey($path)) { return $false }
+# Whether a finding is new code: one of its regions - its own, or a related location in its file - covers a changed
+# line, or its file is new.
+function Test-New($changed, $finding) {
+    if (-not $changed.ContainsKey($finding.Path)) { return $false }
 
-    $ranges = $changed[$path]
-    if ($null -eq $ranges) { return $true }
+    $changedRanges = $changed[$finding.Path]
+    if ($null -eq $changedRanges) { return $true }
 
-    foreach ($range in $ranges) { if ($startLine -le $range[1] -and $endLine -ge $range[0]) { return $true } }
+    foreach ($region in $finding.Regions) {
+        foreach ($range in $changedRanges) { if ($region[0] -le $range[1] -and $region[1] -ge $range[0]) { return $true } }
+    }
+
     return $false
+}
+
+# A SARIF region as [start, end] lines.
+function Get-Lines($region) {
+    $start = [int] $region.startLine
+    $end = if ($region.PSObject.Properties['endLine']) { [int] $region.endLine } else { $start }
+    return , @($start, $end)
 }
 
 # What a finding is to a Sonar server: a Sonar rule carries its type and severity in its category ("Critical Bug",
@@ -149,17 +163,33 @@ function Read-Findings {
                 $path = [System.IO.Path]::GetRelativePath($root, $uri.LocalPath).Replace('\', '/')
                 if ($path.StartsWith('..') -or -not (Test-Analysed $path)) { continue }
 
-                $startLine = [int] $location.region.startLine
-                $endLine = if ($location.region.PSObject.Properties['endLine']) { [int] $location.region.endLine } else { $startLine }
+                $lines = Get-Lines $location.region
                 $category = if ($categories.ContainsKey($result.ruleId)) { $categories[$result.ruleId] } else { '' }
                 $kind = Get-Kind $result.ruleId $category
 
+                # The related locations in the finding's own file count as its lines too: S3776 reports a method's
+                # cognitive complexity on its name, and the lines that add to it only as related locations (measured
+                # in the SARIF of SonarAnalyzer.CSharp 10.38 on 2026-12-13). Without them a branch could raise an old
+                # method's complexity without touching its name, and the check would see nothing.
+                $regions = [System.Collections.Generic.List[int[]]]::new()
+                $regions.Add($lines)
+                $related = if ($result.PSObject.Properties['relatedLocations']) { @($result.relatedLocations) } else { @() }
+                foreach ($other in $related) {
+                    if (-not $other -or -not $other.PSObject.Properties['physicalLocation']) { continue }
+                    $physical = $other.physicalLocation
+                    if ($physical.PSObject.Properties['artifactLocation'] -and $physical.PSObject.Properties['region'] -and
+                        $physical.artifactLocation.uri -eq $location.artifactLocation.uri) {
+                        $regions.Add((Get-Lines $physical.region))
+                    }
+                }
+
                 # A file compiled for both target frameworks is reported once per compilation.
-                $key = "$path|$startLine|$($result.ruleId)|$($result.message.text)"
+                $key = "$path|$($lines[0])|$($result.ruleId)|$($result.message.text)"
                 $findings[$key] = [pscustomobject]@{
                     Path      = $path
-                    StartLine = $startLine
-                    EndLine   = $endLine
+                    StartLine = $lines[0]
+                    EndLine   = $lines[1]
+                    Regions   = $regions
                     Rule      = $result.ruleId
                     Type      = $kind.Type
                     Severity  = $kind.Severity
@@ -202,7 +232,7 @@ if (-not (Test-Path $sarifDir)) {
 
 # Wrapped: a function's empty array comes back as $null, which has no Count under strict mode.
 $findings = @(Read-Findings)
-$new =@($findings | Where-Object { Test-OnChangedLine $changed $_.Path $_.StartLine $_.EndLine })
+$new = @($findings | Where-Object { Test-New $changed $_ })
 $shown = if ($All) { $findings } else { $new }
 $shown = @($shown | Sort-Object Path, StartLine, Rule)
 
