@@ -763,7 +763,7 @@ Decided by Claude on Zoltán's handover (18, status line), after this review.
 
 ## 19. Slice 4: the packaging, the local package source and the README (plan, 2026-12-13)
 
-*Status: plan, for the reviewer's review (19.9) and Zoltán's decisions (19.8). Zoltán started it on 2026-12-13 ("folytasd kérlek" ("please go on"), after slice 3's guards were merged).*
+*Status: plan, reviewed (letters 116–118, 19.9) and decided (19.8). Zoltán started it on 2026-12-13 ("folytasd kérlek" ("please go on"), after slice 3's guards were merged).*
 
 ### 19.1 Scope
 
@@ -795,50 +795,54 @@ Missing:
 
 **Measured on 2026-12-13**, with an empty package folder and an empty resolver cache: `dotnet tool restore` of a version that is only in a local folder fails ("not found in NuGet feeds"); with `--add-source <folder>` it restores; afterwards it restores in any other folder from the global packages folder, without a source; once that folder is cleared, it fails again. So a repository that pins a local version works on one machine without a `nuget.config`, after one install with `--add-source`, until the package folder is cleared; every worktree's `dotnet tool restore` finds it there.
 
-**Where the packages go** (decision 19.8, 1): the script builds in a worktree (the main checkout is not built in), and puts the package into the folder the maintainer publishes from:
+**Where the packages go** (decided, 19.8, 1): the script builds in a worktree (the main checkout is not built in), and puts the package into **the main checkout's `artifacts/`** (ignored by git), as `Forge.Next.LocalWebShell` does: a package of about 300 KB does not stall the MEGA sync, only a built tree does. The maintainer publishes from there.
 
-- (a) **the main checkout's `artifacts/`** (ignored by git), as `Forge.Next.LocalWebShell` does; a package of about 300 KB does not stall the MEGA sync, only a built tree does; *recommended*;
-- (b) a fixed folder outside the synced tree, e.g. `C:\Src\LocalPackages`.
+**A repository that installs a local version** (slice 5) does not rely on the cache alone (the reviewer, letter 118): its instructions name the feed, and `dotnet tool restore --add-source <the feed>` restores the pinned version in a new worktree or after the package folder was cleared. Where the feed is missing, the README's commands say what to do next (pack it, or install the published version).
 
 ### 19.5 The script: `tools/pack.ps1`
 
-PowerShell 7, run from a worktree: `pwsh tools/pack.ps1 [-Suffix local.<n>] [-Output <folder>]`. Without `-Suffix` it is a release, and it refuses a working tree with changes (the nuspec records the commit, so the package must be that commit). Every step prints one line, and the first failure stops it with exit code 1:
+PowerShell 7, run from a worktree: `pwsh tools/pack.ps1 [-Suffix local.<n>] [-Output <folder>]`. `-Suffix` must have the shape `local.<n>`, `n` a whole number from 1. Without `-Suffix` it is a release: the working tree must be clean, untracked files included, because the nuspec records the commit, and the recorded commit must be `HEAD`. `-Output` defaults to the main checkout's `artifacts/`. Every step prints one line with a fixed prefix, naming the SDK, the asset and the feed it used, but no path outside its own scratch folder; the first failure stops it with exit code 1.
 
 1. **Pack:** `dotnet pack src/Forge.AI.InterCom -c Release -p:ContinuousIntegrationBuild=true [-p:VersionSuffix=…]` into a scratch folder.
-2. **Contents:** exactly the expected entries (19.2, without the XML documentation); the nuspec's id, version, licence, readme, icon, project URL, repository URL and commit, and package type; `rollForward` `Major` in both `runtimeconfig.json`.
-3. **No machine path:** the dlls contain neither the worktree's path nor the user profile's path (as UTF-8 and as UTF-16), and every document name in the pdbs, read with `System.Reflection.Metadata`, starts with `/_/`.
-4. **No name** (invariant 1): the README, the dlls (string literals are UTF-16, the embedded templates UTF-8) and the pdbs contain none of the words in `FORGE_INTERCOM_FORBIDDEN_WORDS`. The list is the maintainer's and is never written into this repository, because it would itself break the invariant; without the variable the step says `SKIPPED` and the release step in `AGENTS.md` asks for it.
-5. **Installed, as a local tool,** in a scratch repository, with a scratch `NUGET_PACKAGES`, `DOTNET_CLI_HOME` and `FORGE_INTERCOM_MAILBOX_ROOT`: `init`, `init --update` (every line `UNCHANGED`), `status` (`OK`, the mailbox under the scratch root), and one round: `send` a draft, `respond --receipt`, `respond --reply`, `wait` → `REPLY`.
-6. **Both targets:** the installed tool runs the `net10.0` asset on a machine with a newer SDK (measured: the resolver cache recorded `tools/net10.0/any` for the .NET 11 SDK), so the `net8.0` asset is also run directly from the package, `dotnet exec --fx-version <v> …/net8.0/any/Forge.AI.InterCom.dll status`, once on the newest installed 8.0 runtime and once on the newest runtime of all (the roll-forward that chapter 9 promises).
-7. **Into the feed:** the package is copied into the output folder (19.4); an existing file of the same name is not overwritten (a release number is used once).
+2. **Contents:** exactly the expected entries (19.2, without the XML documentation); the nuspec's id, version, licence, readme, icon, project URL, repository URL and commit (`HEAD`), and package type; `rollForward` `Major` in both `runtimeconfig.json`.
+3. **No machine path:** in each dll the CodeView debug entry's pdb path (read with `PEReader`; in the trial package it named the worktree) is `/_/…`, and the dll contains neither the worktree's path nor the user profile's path as UTF-8 or UTF-16; in each pdb, read with `System.Reflection.Metadata`, every document name starts with `/_/`, and the Source Link record maps `/_/` to the repository's URL at `HEAD`.
+4. **No name** (invariant 1): none of the words in `FORGE_INTERCOM_FORBIDDEN_WORDS` appears in the nuspec, the README, any other text entry, the dlls (string literals are UTF-16, the embedded templates UTF-8), or the pdbs (document names, Source Link record). The repository's URL and commit are allowed, and checked against the build's own. The list is the maintainer's and is never written into this repository, because it would itself break the invariant, and the script never prints it. For a local build a missing or empty list is one `SKIPPED` line; **for a release it stops the script** (the reviewer, letter 118).
+5. **Isolated,** and proven so (the reviewer, letter 118): every child process gets a scratch `NUGET_PACKAGES`, `DOTNET_CLI_HOME`, `DOTNET_CLI_TELEMETRY_OPTOUT=1`, a scratch tool manifest and a scratch `NuGet.Config` with `<clear />` and the scratch feed only, and `FORGE_INTERCOM_MAILBOX_ROOT` under the scratch folder. After the installation the script checks that the resolver entry was written under the scratch CLI home and points into the scratch package folder, that the dll it points to has the hash of the dll in the package it just made, and that the user's own resolver cache has no entry for the tool, or the one it had before, unchanged. Measured while planning (2026-12-13, SDK 11.0.101): with `DOTNET_CLI_HOME` set, the resolver entry went under the scratch home, and the user's own cache got none.
+6. **The short commands, installed as a local tool:** `init`, `init --update` (every line `UNCHANGED`), `status` (`OK`, the mailbox under the scratch root), and one round: `send` a draft, `respond --receipt`, `respond --reply`, `wait` → `REPLY`.
+7. **The watchers, as processes** (the reviewer, letter 118), with short times (`FORGE_INTERCOM_RECEIPT_SECONDS`, `_REPLY_MINUTES`, `_PROGRESS_LEAD_SECONDS`, `_POLL_MILLISECONDS`): the reviewer's `inbox --minutes 2` and the requester's `watch --once --minutes 2` start; once both print `WATCHING`, a request goes out; `inbox` prints `REQUEST` with the request's full path; the receipt goes with a progress text, and the one automatic `PROGRESS` letter is awaited; the reply goes; `watch` prints `NEW` for it and exits, and `wait` says `REPLY`. Every wait has its own deadline; on a failure the script stops only the processes it started, by the handles it holds.
+8. **Both targets, and the runtime that ran:** steps 6 and 7 run twice: under the newest SDK (the installed tool runs the `net10.0` asset; measured: the resolver recorded `tools/net10.0/any` for the .NET 11 SDK), and under the newest 8.0 SDK, pinned by a scratch `global.json` (the `net8.0` asset, through a real installation, as the README promises from SDK 8). The host's trace (`COREHOST_TRACE` into a scratch file) shows which asset and which runtime started, and the script prints both. **The roll-forward of chapter 9** is measured on its own: a scratch host with only the newest runtime (copied from the machine's .NET folder, `DOTNET_ROOT` on it, no multi-level lookup) runs the `net8.0` asset's `status`; the README claims only what this shows (the reviewer, letter 118).
+9. **Into the feed, last:** only after every step passed is the package copied into the output folder; an existing file of the same name is not overwritten (a version number carries one content).
 
-The scratch folders are removed at the end, also after a failure. The script never touches the user's own package folder, resolver cache or Documents.
+The scratch folders are removed at the end, also after a failure. The script never writes the user's own package folder, resolver cache or Documents (step 5 checks the resolver cache).
 
 ### 19.6 The README and `AGENTS.md`
 
 - **Status:** "0.1.0, the first release"; the README in the package is the one of its commit.
-- **Installation:** from nuget.org first, as a local tool (`dotnet new tool-manifest`, `dotnet tool install Forge.AI.InterCom`) and as a global one; then **from a folder** (a build of one's own): `dotnet tool install … --add-source <folder>`, with 19.4's rule in two sentences (a version that is only in a folder restores from the global packages folder; after that folder is cleared, install it again with `--add-source`), and why a local build needs a version of its own (19.3).
+- **Installation:** from nuget.org first, as a local tool (`dotnet new tool-manifest`, `dotnet tool install Forge.AI.InterCom`) and as a global one; then **from a folder** (a build of one's own): `dotnet tool install … --add-source <folder>`, and `dotnet tool restore --add-source <folder>` in a new worktree; why a local build needs a version of its own (19.3); what to do when the folder is missing.
 - **Upgrading:** `dotnet tool update Forge.AI.InterCom`, then `dotnet forge-intercom init --update`, which renews the generated files and keeps, and names, those changed by hand.
-- **Requirements:** the .NET SDK 8 or later to install and restore the tool (`dotnet tool`); the runtime runs it.
+- **Requirements:** the .NET SDK 8 or later to install and restore the tool (`dotnet tool`; measured by step 8); the runtime claim as step 8 measured it.
 - **Roadmap:** "the package on nuget.org" goes; Linux and macOS (measured and tested) and the automatic waking of a closed reviewer turn (chapter 8) stay as the next steps.
-- **`AGENTS.md`, the release:** raise `VersionPrefix` and the release notes; commit; `FORGE_INTERCOM_FORBIDDEN_WORDS` set; `pwsh tools/pack.ps1` from a clean worktree; the maintainer publishes the package from the feed and tags the commit.
+- **`AGENTS.md`, the release:** raise `VersionPrefix` and the release notes; commit; set `FORGE_INTERCOM_FORBIDDEN_WORDS`; `pwsh tools/pack.ps1` from a clean worktree; the maintainer publishes the package from the main checkout's `artifacts/` and tags the commit.
 
 ### 19.7 Tests
 
 - The unit tests do not change; the script is the package's test (19.5), run before every release and at the end of this slice.
-- A mutation-style check of the script itself, once: a package with the XML documentation back in, one without `ContinuousIntegrationBuild`, and a forbidden word put into a template must each stop it at its step.
+- A mutation-style check of the script itself, once: the XML documentation back in the package, a pack without `ContinuousIntegrationBuild`, a forbidden word put into a template, a release with an empty list, a release with an untracked file, and an existing package of the same name in the output must each stop it at its step, and leave the output untouched.
 
-### 19.8 Decisions for Zoltán
+### 19.8 Zoltán's decisions (2026-12-13)
 
-1. **Where the packages go** (19.4): (a) the main checkout's `artifacts/` (*recommended*) or (b) a fixed folder outside the synced tree.
-2. **Where slice 5 installs from:**
-   - (a) a local version (`0.1.0-local.<n>`) from the feed, installed once with `--add-source`; after the live trial, `0.1.0` on nuget.org, and the repository's manifest moves to it in one line (*recommended*: nothing is public before the live trial, and a fix during the trial costs no published version);
-   - (b) `0.1.0` on nuget.org first, then the switch-over;
-   - (c) a public prerelease (`0.1.0-preview.1`), and `0.1.0` after the live trial.
-3. **The first release's number:** `0.1.0` (*recommended*, as the project file has it), or another.
+Zoltán agreed to the three recommendations ("A fenti három ponttal egyetértek" ("I agree with the three points above")); the reviewer recommended the same three (letter 118):
 
-### 19.9 Questions for the reviewer
+1. The packages go into the main checkout's `artifacts/`.
+2. Slice 5 installs a local version (`0.1.0-local.<n>`) from that feed; after the live trial, `0.1.0` goes on nuget.org, and the repository's manifest moves to it in one line. Nothing is public before the live trial, and a fix during the trial costs no published version.
+3. The first release is `0.1.0`.
 
-1. The reviewer's side: does the Codex turn, as it runs today, see the same global packages folder and `%USERPROFILE%` as a console of the same user? With 19.8, 2 (a) its `dotnet tool restore` depends on it.
-2. Is 19.5's round (`send`, `respond`, `wait`) enough as the installed package's test, or should `watch` and `inbox` run as processes too?
-3. Leaving the XML documentation out and keeping the path-mapped pdb (19.2, 3): any objection?
+### 19.9 The reviewer's review of the plan (letters 116–118, 2026-12-13)
+
+Verdict: the direction can go. Her required points, taken into 19.5:
+
+1. **Measure the isolation, do not only set the variables:** a scratch `NuGet.Config` with `<clear />` besides the scratch package folder, CLI home and manifest; the resolver entry and the hash of the dll that runs are checked (step 5).
+2. **A finite two-sided round of the watchers as processes,** since their at-once `REQUEST` and `NEW` lines are what the live use rests on (step 7).
+3. **The name check is required for a release,** never prints the list, covers the nuspec and every text entry, and the pdb's Source Link record; the CodeView path is checked on its own, since that is where the trial package carried the worktree's path (steps 3 and 4).
+
+Her answers: the Codex turn runs as the same user, with the same global packages folder (`C:\Users\…\.nuget\packages`) and no `NUGET_PACKAGES` or `DOTNET_CLI_HOME` override, so it shares the cache with a console started the same way; slice 5 still names the feed for `dotnet tool restore` (19.4). The XML documentation out and the path-mapped pdb in: agreed. The targets: record which asset and runtime ran; a forced run of the `net8.0` asset on a new runtime is a compatibility check, while the automatic roll-forward without an 8.0 runtime needs a separate host set, and an installation with the 8.0 SDK if the README promises it (step 8). Her suggestions, taken: the package reaches the output only after every check, never overwriting; the clean-tree check counts untracked files and the nuspec's commit must be `HEAD`; the suffix's shape is checked; each step names its SDK, asset and feed; the README's commands say what to do when the local feed is missing.
