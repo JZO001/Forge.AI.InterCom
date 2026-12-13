@@ -8,6 +8,10 @@ namespace Forge.AI.InterCom.Hosting;
 /// The templates <c>init</c> renders (plan, chapter 18.4): English, without a name, embedded in the tool. A placeholder
 /// is <c>{{key}}</c>; the values come from the settings file and the code's defaults, never from the environment, so a
 /// local trial cannot commit its own deadlines or roles into the repository's guides (the reviewer, letter 97).
+/// <para>A section (plan, chapter 20.4) keeps its lines when its key's value is set (<c>{{#key}}</c>) or empty
+/// (<c>{{^key}}</c>), up to <c>{{/key}}</c>. The grammar is flat and strict: a section tag stands alone on its line,
+/// and the line goes with it; sections do not nest; and every tag, placeholder and section is checked in both
+/// branches, the one left out too.</para>
 /// </summary>
 internal static partial class Templates
 {
@@ -38,14 +42,72 @@ internal static partial class Templates
         return reader.ReadToEnd().ReplaceLineEndings("\n");
     }
 
-    /// <summary>Fills a template's placeholders; a placeholder without a value is the tool's own fault.</summary>
+    /// <summary>Keeps the sections whose condition holds, then fills the placeholders, each value put in once, as it
+    /// is; a placeholder without a value, or a section out of the grammar, is the tool's own fault.</summary>
     public static string Render(string template, IReadOnlyDictionary<string, string> values)
     {
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(values);
-        return Placeholder().Replace(template, match => values.TryGetValue(match.Groups[1].Value, out var value)
-            ? value
-            : throw new InvalidOperationException($"The template has a placeholder without a value: {match.Value}"));
+        foreach (Match match in Placeholder().Matches(template))
+        {
+            if (!values.ContainsKey(match.Groups[1].Value))
+            {
+                throw new InvalidOperationException($"The template has a placeholder without a value: {match.Value}");
+            }
+        }
+
+        return Placeholder().Replace(Sections(template, values), match => values[match.Groups[1].Value]);
+    }
+
+    private static string Sections(string template, IReadOnlyDictionary<string, string> values)
+    {
+        var kept = new List<string>();
+        (char Kind, string Key)? open = null;
+        foreach (var line in template.Split('\n'))
+        {
+            var tag = SectionTag().Match(line);
+            if (!tag.Success)
+            {
+                if (line.Contains("{{#", StringComparison.Ordinal) || line.Contains("{{^", StringComparison.Ordinal) ||
+                    line.Contains("{{/", StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException($"A section tag must stand alone on its line: {line.Trim()}");
+                }
+
+                if (open is not { } section || (section.Kind == '#') == (values[section.Key].Length > 0))
+                {
+                    kept.Add(line);
+                }
+
+                continue;
+            }
+
+            var kind = tag.Groups[1].Value[0];
+            var key = tag.Groups[2].Value;
+            if (!values.ContainsKey(key))
+            {
+                throw new InvalidOperationException($"The template has a section of an unknown key: {line.Trim()}");
+            }
+
+            if (kind != '/')
+            {
+                open = open is null
+                    ? (kind, key)
+                    : throw new InvalidOperationException($"Sections do not nest: {line.Trim()}");
+            }
+            else
+            {
+                open = open is { } section && section.Key == key
+                    ? null
+                    : throw new InvalidOperationException(open is null
+                        ? $"A section closes without an open: {line.Trim()}"
+                        : $"A section closes another one: {line.Trim()} after the one of {open.Value.Key}");
+            }
+        }
+
+        return open is { } unclosed
+            ? throw new InvalidOperationException($"A section is not closed: {{{{{unclosed.Kind}{unclosed.Key}}}}}")
+            : string.Join('\n', kept);
     }
 
     /// <summary>The values of the placeholders: the names, and the times written for a reader.</summary>
@@ -64,6 +126,7 @@ internal static partial class Templates
             ["progressLead"] = Duration(settings.ProgressLeadSeconds),
             ["progressLimit"] = settings.ProgressLimit.ToString(CultureInfo.InvariantCulture),
             ["stuckTime"] = Duration(settings.StuckSeconds),
+            ["fallbackReviewer"] = settings.FallbackReviewer,
         };
     }
 
@@ -83,4 +146,7 @@ internal static partial class Templates
 
     [GeneratedRegex(@"\{\{([A-Za-z.]+)\}\}", RegexOptions.CultureInvariant)]
     private static partial Regex Placeholder();
+
+    [GeneratedRegex(@"^[ \t]*\{\{([#^/])([A-Za-z.]+)\}\}[ \t]*\z", RegexOptions.CultureInvariant)]
+    private static partial Regex SectionTag();
 }

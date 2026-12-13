@@ -25,6 +25,14 @@ public sealed partial class TemplatesTests
     private static string Rendered(string name) =>
         Templates.Render(Templates.Load(name), Templates.Values(Sample, "Sample"));
 
+    private static readonly Settings SampleWithFallback = Sample with { FallbackReviewer = "a helper agent" };
+
+    private static string RenderedWithFallback(string name) =>
+        Templates.Render(Templates.Load(name), Templates.Values(SampleWithFallback, "Sample"));
+
+    /// <summary>Both branches of every section, so each command and prefix in either is checked.</summary>
+    private static string BothWays(string name) => Rendered(name) + "\n" + RenderedWithFallback(name);
+
     [Theory]
     [MemberData(nameof(Names))]
     public void ATemplate_ShouldBeEmbedded_AndRenderWithNoPlaceholderLeft(string name)
@@ -41,7 +49,7 @@ public sealed partial class TemplatesTests
     public void ACommandInATemplate_ShouldBeTheTools_WithOptionsItsUsageNames(string name)
     {
         var usage = CommandLine.Usage;
-        foreach (Match match in CommandInText().Matches(Rendered(name)))
+        foreach (Match match in CommandInText().Matches(BothWays(name)))
         {
             Commands.ShouldContain(match.Groups[1].Value, $"{name}: {match.Value}");
             foreach (Match option in Option().Matches(match.Groups[2].Value))
@@ -57,7 +65,7 @@ public sealed partial class TemplatesTests
     public void AnOutputPrefixInATemplate_ShouldBeOneTheCodeWrites(string name)
     {
         var written = PrefixesInTheSources();
-        foreach (Match span in Backticked().Matches(Rendered(name)))
+        foreach (Match span in Backticked().Matches(BothWays(name)))
         {
             var first = span.Groups[1].Value.Split(' ')[0];
             if (Prefix().IsMatch(first))
@@ -114,4 +122,65 @@ public sealed partial class TemplatesTests
 
     [GeneratedRegex(@"""([A-Z][A-Z]+(?:-[A-Z]+)*)[ "":]")]
     private static partial Regex SourcePrefix();
+
+    private static readonly Dictionary<string, string> SectionValues = new(StringComparer.Ordinal)
+    {
+        ["set"] = "on",
+        ["empty"] = "",
+        ["name"] = "Asker",
+    };
+
+    [Fact]
+    public void ASection_ShouldKeepItsLines_WhenItsConditionHolds_AndLoseItsTagLines()
+    {
+        const string template = "a\n{{#set}}\nb {{name}}\n{{/set}}\n{{^set}}\nc\n{{/set}}\n" +
+            "{{#empty}}\nd\n{{/empty}}\n  {{^empty}}\ne\n{{/empty}}\nf\n";
+
+        Templates.Render(template, SectionValues).ShouldBe("a\nb Asker\ne\nf\n");
+    }
+
+    [Fact]
+    public void AValue_ShouldBePutInOnce_AsItIs()
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal) { ["a"] = "{{b}}", ["b"] = "B" };
+
+        Templates.Render("x {{a}}\n", values).ShouldBe("x {{b}}\n");
+    }
+
+    public static TheoryData<string> BrokenTemplates =>
+    [
+        "a\n{{/set}}\n",
+        "{{#set}}\na\n{{/empty}}\n",
+        "{{#set}}\na\n",
+        "{{#set}}\n{{^empty}}\na\n{{/empty}}\n{{/set}}\n",
+        "{{#unknown}}\na\n{{/unknown}}\n",
+        "a {{#set}} b {{/set}}\n",
+        "{{^set}}\n{{unknown}}\n{{/set}}\n",
+        "{{#set}}\n{{^set}}\na\n{{/set}}\n",
+        "x {{^set}}\n",
+    ];
+
+    [Theory]
+    [MemberData(nameof(BrokenTemplates))]
+    public void ATemplateOutOfTheSectionGrammar_ShouldBeTheToolsOwnFault(string template) =>
+        Should.Throw<InvalidOperationException>(() => Templates.Render(template, SectionValues));
+
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void ATemplate_ShouldRenderBothWays_WithAndWithoutAFallbackReviewer(string name)
+    {
+        var without = Rendered(name);
+        var with = RenderedWithFallback(name);
+
+        with.ShouldNotContain("{{");
+        if (name == Templates.Requester)
+        {
+            with.ShouldContain($"The fallback reviewer is {SampleWithFallback.FallbackReviewer}.");
+            without.ShouldNotContain("fallback", Case.Insensitive);
+        }
+        else
+        {
+            with.ShouldBe(without, "only the requester's guide names the fallback reviewer (plan, chapter 20.1)");
+        }
+    }
 }

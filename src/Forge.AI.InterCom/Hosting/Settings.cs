@@ -58,6 +58,14 @@ internal sealed partial record Settings
     /// 2026-12-13): a long review gets 70 minutes without a renewal, against 80 before.</summary>
     public int ProgressLimit { get; init; } = 6;
 
+    /// <summary>The longest fallback reviewer a settings file may name.</summary>
+    public const int MaxFallbackReviewerLength = 200;
+
+    /// <summary>Whom the requester asks when the reviewer does not answer (plan, chapter 20), as the requester's guide
+    /// names it; empty: no fallback. Only the generated guide reads it, so it comes from the settings file alone, never
+    /// from the environment: <c>init</c> never renders from the environment (the reviewer, letter 127).</summary>
+    public string FallbackReviewer { get; init; } = "";
+
     public ProtocolTimes Times => new(
         TimeSpan.FromSeconds(ReceiptSeconds), TimeSpan.FromMinutes(ReplyMinutes),
         TimeSpan.FromSeconds(ProgressLeadSeconds));
@@ -164,6 +172,19 @@ internal sealed partial record Settings
                 $"progressLimit is out of range: a whole number from 0 to {MaxProgressLimit}."));
         }
 
+        // The value goes into a Markdown guide on one line, put in as it is (plan, chapter 20.3).
+        if (FallbackReviewer.Length > MaxFallbackReviewerLength ||
+            FallbackReviewer.Any(character => char.IsControl(character) ||
+                char.GetUnicodeCategory(character) is UnicodeCategory.LineSeparator
+                    or UnicodeCategory.ParagraphSeparator) ||
+            FallbackReviewer.Contains("{{", StringComparison.Ordinal) ||
+            FallbackReviewer.Contains("}}", StringComparison.Ordinal))
+        {
+            throw InterComException.WrongCall("fallbackReviewer is not valid: one line, at most " +
+                MaxFallbackReviewerLength.ToString(CultureInfo.InvariantCulture) +
+                " characters, no control character, no '{{' or '}}'.");
+        }
+
         if (ReplaceSeconds * 1000 < 2.0 * PollMilliseconds)
         {
             throw InterComException.WrongCall("replaceSeconds must be at least two polls (pollMilliseconds) long: " +
@@ -206,6 +227,7 @@ internal sealed partial record Settings
             ReplaceSeconds = content.ReplaceSeconds ?? defaults.ReplaceSeconds,
             StuckSeconds = content.StuckSeconds ?? defaults.StuckSeconds,
             ProgressLimit = content.ProgressLimit ?? defaults.ProgressLimit,
+            FallbackReviewer = content.FallbackReviewer?.Trim() ?? defaults.FallbackReviewer,
         };
     }
 
@@ -263,5 +285,6 @@ internal sealed partial record Settings
         double? SettleSeconds,
         double? ReplaceSeconds,
         double? StuckSeconds,
-        int? ProgressLimit);
+        int? ProgressLimit,
+        string? FallbackReviewer);
 }

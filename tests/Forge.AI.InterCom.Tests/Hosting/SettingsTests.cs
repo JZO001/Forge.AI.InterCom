@@ -148,4 +148,52 @@ public sealed class SettingsTests : IDisposable
 
         Should.Throw<InterComException>(() => Settings.Load(file, Environment([]))).Message.ShouldContain("JSON");
     }
+
+    [Fact]
+    public void TheFallbackReviewer_ShouldComeFromTheFileAlone_Trimmed()
+    {
+        Settings.Load(null, Environment([])).FallbackReviewer.ShouldBe("");
+        var file = _temp.WriteFile("forge-intercom.json", """{ "fallbackReviewer": "  a helper agent  " }""");
+        var environment = Environment(new() { ["FORGE_INTERCOM_FALLBACK_REVIEWER"] = "another one" });
+
+        Settings.Load(file, environment).FallbackReviewer.ShouldBe("a helper agent");
+        Settings.Load(null, environment).FallbackReviewer.ShouldBe("");
+    }
+
+    [Fact]
+    public void AFallbackReviewerOfWhitespaceOnly_ShouldMeanNone()
+    {
+        var file = _temp.WriteFile("forge-intercom.json", """{ "fallbackReviewer": " \t " }""");
+
+        Settings.Load(file, Environment([])).FallbackReviewer.ShouldBe("");
+    }
+
+    public static TheoryData<string> WrongFallbackReviewers =>
+    [
+        "a\rb", "a\nb", "a\u0085b", "a\u2028b", "a\u2029b", "a\tb", "a {{b", "a }} b",
+        new string('x', Settings.MaxFallbackReviewerLength + 1),
+    ];
+
+    [Theory]
+    [MemberData(nameof(WrongFallbackReviewers))]
+    public void AFallbackReviewerThatCannotStandOnOneMarkdownLine_ShouldBeAWrongSettingsFile(string value)
+    {
+        var file = _temp.WriteFile("forge-intercom.json",
+            new System.Text.Json.Nodes.JsonObject { ["fallbackReviewer"] = value }.ToJsonString());
+
+        var exception = Should.Throw<InterComException>(() => Settings.Load(file, Environment([])));
+
+        exception.ExitCode.ShouldBe(ExitCodes.WrongCall);
+        exception.Message.ShouldContain("fallbackReviewer");
+    }
+
+    [Fact]
+    public void AFallbackReviewerOfTheLongestLength_ShouldBeAccepted()
+    {
+        var value = new string('x', Settings.MaxFallbackReviewerLength);
+        var file = _temp.WriteFile("forge-intercom.json",
+            new System.Text.Json.Nodes.JsonObject { ["fallbackReviewer"] = value }.ToJsonString());
+
+        Settings.Load(file, Environment([])).FallbackReviewer.ShouldBe(value);
+    }
 }

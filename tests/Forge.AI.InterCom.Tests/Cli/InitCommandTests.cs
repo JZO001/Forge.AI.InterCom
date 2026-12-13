@@ -876,4 +876,73 @@ public sealed class InitCommandTests : IDisposable
         (await Init("--update")).Lines.ShouldContain($"UPDATED {Readme}");
         File.ReadAllText(Readme).ShouldNotContain("A line the tool did not write.");
     }
+
+    private static string BeforeTheFallback()
+    {
+        using var stream = typeof(InitCommandTests).Assembly.GetManifestResourceStream(
+            "Forge.AI.InterCom.Tests.TestData.requester.without-fallback.md")!;
+        using var reader = new StreamReader(stream, new UTF8Encoding(false));
+        return reader.ReadToEnd().ReplaceLineEndings("\n");
+    }
+
+    private void SetFallbackReviewer(string? value)
+    {
+        var settings = JsonNode.Parse(Read("forge-intercom.json"))!.AsObject();
+        settings.Remove("fallbackReviewer");
+        if (value is not null)
+        {
+            settings["fallbackReviewer"] = value;
+        }
+
+        File.WriteAllText(RepoPath("forge-intercom.json"), settings.ToJsonString());
+    }
+
+    [Fact]
+    public async Task WithoutAFallbackReviewer_TheRequesterGuide_ShouldBeTheOneTheToolWroteBeforeIt()
+    {
+        await InitializedAsync();
+
+        Read(Requester).ShouldBe(BeforeTheFallback());
+    }
+
+    [Fact]
+    public async Task AFallbackReviewerSetAndRemoved_ShouldChangeTheRequesterGuideAlone_AndBringItBack()
+    {
+        await InitializedAsync();
+        string[] others = [Protocol, Reviewer, Codex, Watch];
+        var before = others.ToDictionary(path => path, Read);
+        var readme = File.ReadAllText(Readme);
+        const string fallback = "a helper agent of the requester's CLI";
+
+        SetFallbackReviewer(fallback);
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        Starting(lines, "UPDATED ").ShouldBe([$"UPDATED {Requester}"]);
+        lines.ShouldNotContain(line => line.StartsWith("WROTE ", StringComparison.Ordinal) ||
+            line.StartsWith("KEPT ", StringComparison.Ordinal) ||
+            line.StartsWith("REMOVED ", StringComparison.Ordinal));
+        Read(Requester).ShouldContain($"The fallback reviewer is {fallback}.");
+        Read(Requester).ShouldContain("## If Reviewer does not answer");
+        foreach (var path in others)
+        {
+            Read(path).ShouldBe(before[path], path);
+            Read(path).ShouldNotContain(fallback);
+        }
+
+        File.ReadAllText(Readme).ShouldBe(readme);
+
+        SetFallbackReviewer(null);
+        (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        Starting(lines, "UPDATED ").ShouldBe([$"UPDATED {Requester}"]);
+        Read(Requester).ShouldBe(BeforeTheFallback());
+        foreach (var path in others)
+        {
+            Read(path).ShouldBe(before[path], path);
+        }
+
+        File.ReadAllText(Readme).ShouldBe(readme);
+    }
 }

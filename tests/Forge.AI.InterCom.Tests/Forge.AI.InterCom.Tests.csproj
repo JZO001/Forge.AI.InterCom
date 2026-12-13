@@ -29,4 +29,9 @@
     <ProjectReference Include="..\..\src\Forge.AI.InterCom\Forge.AI.InterCom.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The requester's guide as the tool wrote it before the fallback reviewer (plan, chapter 20.6). -->
+    <EmbeddedResource Include="TestData/*.md" LogicalName="Forge.AI.InterCom.Tests.TestData.%(Filename)%(Extension)" />
+  </ItemGroup>
+
 </Project>

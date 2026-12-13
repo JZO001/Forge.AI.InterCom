@@ -13,9 +13,18 @@ Write only when you expect an answer, and ask for it in the letter; then at any 
 dotnet forge-intercom status
 ```
 
+{{^fallbackReviewer}}
 `QUIET` in its output means that {{reviewer.name}} has not answered two requests: write no more until it answers or
 a person says it is back, and tell the person. `UNREAD` lines are letters of {{reviewer.name}}'s you have not read yet:
 read them first.
+{{/fallbackReviewer}}
+{{#fallbackReviewer}}
+`UNREAD` lines are letters of {{reviewer.name}}'s you have not read yet: read them first, and run `status` again if
+one of them may change what you do; an answer of {{reviewer.name}}'s that is there is used, not asked of anyone else.
+`QUIET` in its output means that {{reviewer.name}} has not answered two requests: write no more to it until it
+answers or a person says it is back, and tell the person; meanwhile, send each request to the fallback reviewer
+instead (below).
+{{/fallbackReviewer}}
 
 ## The letter
 
@@ -52,13 +61,42 @@ Run it in the background, and act on its last line. On the way it writes `SENT <
 `RECEIPT <letter>` and `PROGRESS <letter> until <time>` as they come, and ends with one of:
 
 - `REPLY <letter>`: the answer is there: read it (below);
+{{^fallbackReviewer}}
 - `NO-RECEIPT …`: no receipt within {{receiptWindow}}: {{reviewer.name}} is not there; go on with your own judgment,
   and say so to the person;
 - `NO-REPLY …`: acknowledged, but no answer by the deadline: for a plan, go on with it as it stands; for a finished
   change, ask the person's review, and say that {{reviewer.name}}'s has not arrived. Work a later answer in when it
   comes.
+{{/fallbackReviewer}}
+{{#fallbackReviewer}}
+- `NO-RECEIPT …`: no receipt within {{receiptWindow}}: {{reviewer.name}} is not there; give the same letter to the
+  fallback reviewer (below);
+- `NO-REPLY …`: acknowledged, but no answer by the deadline, and no progress letter moved it: give the same letter to
+  the fallback reviewer (below). Work a later answer of {{reviewer.name}}'s in when it comes.
+{{/fallbackReviewer}}
 
 `wait <letter>` waits for a request sent earlier.
+{{#fallbackReviewer}}
+
+## If {{reviewer.name}} does not answer
+
+The fallback reviewer is {{fallbackReviewer}}.
+After `NO-RECEIPT` or `NO-REPLY`, and for every request while `status` says `QUIET`, ask it instead of going on
+alone:
+
+- Give it the same letter: the branch, the worktree's absolute path, the base commit, the plan or the diff command,
+  the checks you ran, and your questions. It sees neither your conversation nor a file you do not name: name the
+  repository's instruction files and the files the task needs, and `AI/Forge.AI.InterCom/reviewer.md` for the shape
+  of its answer (the verdict; required, suggested, nice to have; the answers to your questions). It only reads the
+  worktree.
+- Only a reviewer your environment offers and allows: if it cannot be started, say so to the person, and go on as
+  without one (for a plan, with it as it stands; for a finished change, ask the person's review).
+- Its answer does not go into the mailbox: there, every answer is {{reviewer.name}}'s, and the request stays open,
+  counting toward `QUIET`. Weigh it as you would {{reviewer.name}}'s (below), and tell the person that the answer was
+  the fallback reviewer's. Neither opinion stands in for the person's approval.
+- If {{reviewer.name}}'s answer comes later (a `NEW` line, with or without a `LATE-RECEIPT` before it), work it in
+  too, weighed with the fallback's, and tell the person if it changes what you decided.
+{{/fallbackReviewer}}
 
 ## Watching
 
