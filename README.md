@@ -34,7 +34,7 @@ tool makes the exchange reliable:
   best;
 - the times and numbers are the same whatever the machine's culture, and the output is UTF-8.
 
-> **Status: 0.1.0, the first release.** Both sides work and are tested: the requester's `send`, `wait`, `watch`,
+> **Status: 0.1.1.** Both sides work and are tested: the requester's `send`, `wait`, `watch`,
 > `status`, `read` and `next`, the reviewer's `respond`, `inbox` and `pending`, and `init`, which sets a repository
 > up. What comes next: see [Roadmap](#roadmap).
 
