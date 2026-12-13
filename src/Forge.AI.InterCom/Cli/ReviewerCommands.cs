@@ -269,8 +269,7 @@ internal static class ReviewerCommands
     {
         arguments.Done(0, 0, "pending");
         session.CheckMailbox();
-        var running = WatcherSlot.Running(session.Mailbox.ParticipantFolder(session.Me.Id));
-        session.Line(running is null ? "INBOX none" : $"INBOX running {running.Describe()}");
+        session.Line($"INBOX {WatcherSlot.Probe(session.Mailbox.ParticipantFolder(session.Me.Id)).Describe()}");
 
         var notes = new ProgressNotes(session.Mailbox, session.Me.Id, session.Settings.Stuck);
         var letters = session.Mailbox.ReadLetters();

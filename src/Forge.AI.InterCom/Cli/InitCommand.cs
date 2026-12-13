@@ -409,6 +409,11 @@ internal static class InitCommand
                             "not valid UTF-8; delete it and run init --update for the new version"),
                         DiskKind.NotUtf8 => new(path, Change.Conflict, null, null, disk, null,
                             "it is not a file of forge-intercom init"),
+                        // A file written with CRLF whose text came back with LF (a checkout with eol=lf) has the
+                        // same normalised hash, yet cmd.exe reads it unreliably: it is the tool's own text, so it
+                        // is written again (plan, 22.10).
+                        _ when disk.Hash == hash && GeneratedFiles.IsCrlf(path) && disk.LoneLf =>
+                            new(path, Change.Update, text, hash, disk, null, null),
                         _ when disk.Hash == hash => new(path, Change.Unchanged, null, hash, disk, null, null),
                         _ when owned => new(path, Change.Update, text, hash, disk, null, null),
                         _ when known => new(path, Change.Kept, null, null, disk, keptHash,
@@ -547,8 +552,8 @@ internal static class InitCommand
                     Line($"REMOVED {path}");
                     return null;
                 case Change.Write:
-                    if (!await GeneratedFiles.WriteAsync(full, decision.Text!, overwrite: false, Stuck,
-                            cancellationToken).ConfigureAwait(false))
+                    if (!await GeneratedFiles.WriteAsync(full, GeneratedFiles.WithLineEnds(path, decision.Text!),
+                            overwrite: false, Stuck, cancellationToken).ConfigureAwait(false))
                     {
                         _counts.Kept++;
                         Line($"KEPT {path}: it appeared while init ran; run init --update again");
@@ -559,7 +564,8 @@ internal static class InitCommand
                     Line($"WROTE {path}");
                     return decision.Hash;
                 default:
-                    if (!await GeneratedFiles.WriteAsync(full, decision.Text!, overwrite: true, Stuck,
+                    if (!await GeneratedFiles.WriteAsync(full, GeneratedFiles.WithLineEnds(path, decision.Text!),
+                            overwrite: true, Stuck,
                             cancellationToken, () => StillAsDecided(decision)).ConfigureAwait(false))
                     {
                         _counts.Kept++;

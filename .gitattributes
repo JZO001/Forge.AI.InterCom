@@ -1,2 +1,5 @@
 # Shell scripts keep LF on every checkout: bash fails on CRLF.
 *.sh text eol=lf
+# Batch files keep CRLF on every checkout: cmd.exe reads LF line ends unreliably (the template is read with LF and
+# written with CRLF by init either way).
+*.bat text eol=crlf

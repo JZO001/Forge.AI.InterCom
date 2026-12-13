@@ -76,12 +76,14 @@ internal sealed class FileLock : IDisposable
                 FileShare.ReadWrite | FileShare.Delete);
             return false;
         }
-        catch (FileNotFoundException)
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
             return false;
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            // A watcher's exclusive handle, or a file that cannot be opened for another reason (an I/O error, a
+            // denied access): the look cannot tell them apart, and says so as "held" (plan, 22.3).
             return true;
         }
     }

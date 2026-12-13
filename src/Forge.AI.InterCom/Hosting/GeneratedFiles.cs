@@ -3,9 +3,10 @@ using System.Text;
 
 namespace Forge.AI.InterCom.Hosting;
 
-/// <summary>A file <c>init</c> generates: its path from the root, its template, and the kit it belongs to (null: every
-/// repository gets it).</summary>
-internal sealed record GeneratedFile(string Path, string Template, string? Kit);
+/// <summary>A file <c>init</c> generates: its path from the root, its template, the kit it belongs to (null: every
+/// repository gets it), and whether it is written with CRLF line ends (plan, 22.10: <c>cmd.exe</c> reads a batch file
+/// with LF unreliably); the rest are written with LF.</summary>
+internal sealed record GeneratedFile(string Path, string Template, string? Kit, bool Crlf = false);
 
 /// <summary>
 /// The files <c>init</c> writes into a repository (plan, chapter 18.3), and the file operations it does on them: the
@@ -31,6 +32,7 @@ internal static class GeneratedFiles
         new(Folder + "/reviewer.md", Templates.Reviewer, null),
         new(".claude/commands/forge-intercom.watch.md", Templates.ClaudeCodeWatch, ClaudeCodeKit),
         new(Folder + "/codex.md", Templates.Codex, CodexKit),
+        new("start_codex_intercom.bat", Templates.CodexStart, CodexKit, Crlf: true),
     ];
 
     /// <summary>
@@ -40,6 +42,28 @@ internal static class GeneratedFiles
     /// </summary>
     public static IReadOnlySet<string> KnownPaths { get; } =
         All.Select(file => file.Path).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>Whether the file at a path is written with CRLF line ends.</summary>
+    public static bool IsCrlf(string path) => All.Any(file => file.Path == path && file.Crlf);
+
+    /// <summary>A rendered text (LF) with the line ends its file is written with.</summary>
+    public static string WithLineEnds(string path, string text) =>
+        IsCrlf(path) ? text.Replace("\n", "\r\n", StringComparison.Ordinal) : text;
+
+    /// <summary>Whether a raw text has a line end without its CR.</summary>
+    private static bool HasLoneLf(string raw)
+    {
+        for (var index = raw.IndexOf('\n', StringComparison.Ordinal); index >= 0;
+             index = raw.IndexOf('\n', index + 1))
+        {
+            if (index == 0 || raw[index - 1] != '\r')
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>The files of the chosen kits.</summary>
     public static IEnumerable<GeneratedFile> For(string requesterKit, string reviewerKit) =>
@@ -112,8 +136,9 @@ internal static class GeneratedFiles
 
         try
         {
-            var text = Normalise(StrictUtf8.GetString(bytes));
-            return new DiskFile(DiskKind.File, Hash(text), text);
+            var raw = StrictUtf8.GetString(bytes);
+            var text = Normalise(raw);
+            return new DiskFile(DiskKind.File, Hash(text), text, HasLoneLf(raw));
         }
         catch (DecoderFallbackException)
         {
@@ -242,7 +267,9 @@ internal enum DiskKind
 }
 
 /// <summary>A path's state on the disk; for a file, the hash and the normalised text.</summary>
-internal sealed record DiskFile(DiskKind Kind, string? Hash, string? Text)
+/// <summary>A path's state on the disk; <see cref="LoneLf"/>: the raw text has a line end without its CR, which the
+/// normalised hash does not see (plan, 22.10).</summary>
+internal sealed record DiskFile(DiskKind Kind, string? Hash, string? Text, bool LoneLf = false)
 {
     public static DiskFile Absent { get; } = new(DiskKind.Absent, null, null);
 

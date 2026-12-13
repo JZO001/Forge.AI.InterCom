@@ -342,8 +342,11 @@ internal static class RequesterCommands
     {
         arguments.Done(0, 0, "status");
         session.CheckMailbox();
-        var running = WatcherSlot.Running(session.Mailbox.ParticipantFolder(session.Me.Id));
-        session.Line(running is null ? "WATCH none" : $"WATCH running {running.Describe()}");
+        session.Line($"WATCH {WatcherSlot.Probe(session.Mailbox.ParticipantFolder(session.Me.Id)).Describe()}");
+
+        // The reviewer's inbox, as one local look sees it right before a letter (plan, 22.3): "none" stops a letter,
+        // "running" opens nothing, since an inbox can outlive its CLI's turn; the guide's gate decides.
+        session.Line($"INBOX {WatcherSlot.Probe(session.Mailbox.ParticipantFolder(session.Other.Id)).Describe()}");
 
         var letters = session.Mailbox.ReadLetters();
         var read = await session.Mailbox.ReadMarksAsync(session.Me.Id, cancellationToken).ConfigureAwait(false);

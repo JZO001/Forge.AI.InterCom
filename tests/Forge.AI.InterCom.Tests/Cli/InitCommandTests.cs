@@ -17,9 +17,10 @@ public sealed class InitCommandTests : IDisposable
     private const string Reviewer = "AI/Forge.AI.InterCom/reviewer.md";
     private const string Codex = "AI/Forge.AI.InterCom/codex.md";
     private const string Watch = ".claude/commands/forge-intercom.watch.md";
+    private const string Start = "start_codex_intercom.bat";
     private const string Record = "AI/Forge.AI.InterCom/init.json";
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
-    private static readonly string[] Generated = [Watch, Codex, Protocol, Requester, Reviewer];
+    private static readonly string[] Generated = [Watch, Codex, Protocol, Requester, Reviewer, Start];
     private readonly TempFolder _temp = new();
     private readonly string _repo;
     private readonly string _box;
@@ -71,7 +72,7 @@ public sealed class InitCommandTests : IDisposable
             "`AI/Forge.AI.InterCom/requester.md` and follow it; `/forge-intercom.watch` runs the watch.",
             "ADD-LINE AGENTS.md: Before starting or resuming the review watch for Requester's letters, read " +
             "`AI/Forge.AI.InterCom/codex.md` and follow its active-turn workflow.",
-            "INIT done: 5 written, 0 updated, 0 unchanged, 0 kept, 0 removed",
+            "INIT done: 6 written, 0 updated, 0 unchanged, 0 kept, 0 removed",
         ]);
 
         var settings = JsonNode.Parse(Read("forge-intercom.json"))!;
@@ -166,7 +167,7 @@ public sealed class InitCommandTests : IDisposable
         Starting(lines, "UNCHANGED ").ShouldBe(
             [.. Generated.Select(path => $"UNCHANGED {path}"), $"UNCHANGED {Readme}"]);
         lines.ShouldContain($"SETTINGS {Path.Combine(_repo, "forge-intercom.json")} unchanged");
-        lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 5 unchanged, 0 kept, 0 removed");
+        lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 6 unchanged, 0 kept, 0 removed");
     }
 
     [Fact]
@@ -207,7 +208,7 @@ public sealed class InitCommandTests : IDisposable
         var (code, lines) = await Init("--update");
 
         code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
-        lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 5 unchanged, 0 kept, 0 removed");
+        lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 6 unchanged, 0 kept, 0 removed");
         File.ReadAllBytes(RepoPath(Record)).ShouldBe(before);
     }
 
@@ -235,7 +236,7 @@ public sealed class InitCommandTests : IDisposable
 
         var record = JsonNode.Parse(Read(Record))!;
         record["next"].ShouldBeNull();
-        record["files"]!.AsObject().Count.ShouldBe(5);
+        record["files"]!.AsObject().Count.ShouldBe(6);
     }
 
     [Fact]
@@ -251,7 +252,7 @@ public sealed class InitCommandTests : IDisposable
         var (code, lines) = await Init("--update");
 
         code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
-        Starting(lines, "UNCHANGED ").Length.ShouldBe(6);
+        Starting(lines, "UNCHANGED ").Length.ShouldBe(7);
         JsonNode.Parse(Read(Record))!["next"].ShouldBeNull();
     }
 
@@ -354,7 +355,7 @@ public sealed class InitCommandTests : IDisposable
         lines.ShouldContain($"WROTE {Watch}");
         lines.ShouldContain($"UNCHANGED {Protocol}");
         JsonNode.Parse(Read(Record))!["next"].ShouldBeNull();
-        JsonNode.Parse(Read(Record))!["files"]!.AsObject().Count.ShouldBe(5);
+        JsonNode.Parse(Read(Record))!["files"]!.AsObject().Count.ShouldBe(6);
     }
 
     [Fact]
@@ -488,7 +489,7 @@ public sealed class InitCommandTests : IDisposable
         results.Select(result => result.ExitCode).Order().ShouldBe([ExitCodes.Done, ExitCodes.WrongCall]);
         results.Single(result => result.ExitCode == ExitCodes.WrongCall).Lines.Single()
             .ShouldBe($"ERROR {_repo} is initialised already: run init --update.");
-        (await Init("--update")).Lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 5 unchanged, 0 kept, 0 removed");
+        (await Init("--update")).Lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 6 unchanged, 0 kept, 0 removed");
     }
 
     [Fact]
@@ -644,7 +645,7 @@ public sealed class InitCommandTests : IDisposable
         var (code, lines) = await Init();
 
         code.ShouldBe(ExitCodes.Unusable);
-        lines[^1].ShouldStartWith("ERROR init stopped after 2 of 5 changes:");
+        lines[^1].ShouldStartWith("ERROR init stopped after 2 of 6 changes:");
         lines[^1].ShouldEndWith("Run init --update to finish it.");
     }
 
@@ -667,7 +668,7 @@ public sealed class InitCommandTests : IDisposable
 
         code.ShouldBe(ExitCodes.Unusable);
         lines.ShouldContain($"KEPT {Codex}: changed while init ran; run init --update again");
-        lines[^1].ShouldStartWith("ERROR init stopped after 1 of 5 changes:");
+        lines[^1].ShouldStartWith("ERROR init stopped after 1 of 6 changes:");
     }
 
     [Fact]
@@ -966,11 +967,89 @@ public sealed class InitCommandTests : IDisposable
         Read(Requester).ShouldBe(BeforeTheFallback());
     }
 
+    private byte[] RawBytes(string path) => File.ReadAllBytes(RepoPath(path));
+
+    private static bool HasLoneLf(byte[] bytes) =>
+        bytes.Select((value, index) => value == (byte)'\n' && (index == 0 || bytes[index - 1] != (byte)'\r')).Any(x => x);
+
+    [Fact]
+    public async Task TheCodexKit_ShouldWriteTheStartScriptWithCrlfAndRecordIt()
+    {
+        await InitializedAsync();
+
+        var bytes = RawBytes(Start);
+        HasLoneLf(bytes).ShouldBeFalse("cmd.exe reads a batch file with LF line ends unreliably (plan, 22.10)");
+        bytes.ShouldAllBe(value => value < 0x80, "the script is ASCII: cmd.exe reads it in the active code page");
+        var text = Read(Start);
+        text.ShouldNotContain("{{");
+        text.ShouldContain("dotnet forge-intercom pending");
+        text.ShouldContain("Read AI/Forge.AI.InterCom/codex.md");
+        text.ShouldContain("$code = $LASTEXITCODE");
+        text.ShouldContain("--sandbox workspace-write");
+        text.ShouldContain("--add-dir \"%INTERCOM_MAILBOX%\"");
+        JsonNode.Parse(Read(Record))!["files"]![Start]!.GetValue<string>().ShouldBe(GeneratedFiles.Hash(text));
+    }
+
+    [Fact]
+    public async Task WithoutTheCodexKit_ShouldWriteNoStartScript()
+    {
+        await InitializedAsync("--reviewer-kit", "none");
+
+        File.Exists(RepoPath(Start)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Update_AStartScriptCheckedOutWithLf_ShouldBeWrittenAgainWithCrlf()
+    {
+        await InitializedAsync();
+        File.WriteAllText(RepoPath(Start), Read(Start).Replace("\r\n", "\n", StringComparison.Ordinal));
+        HasLoneLf(RawBytes(Start)).ShouldBeTrue();
+
+        var (code, lines) = await Init("--update");
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        Starting(lines, "UPDATED ").ShouldBe([$"UPDATED {Start}"]);
+        HasLoneLf(RawBytes(Start)).ShouldBeFalse();
+        (await Init("--update")).Lines.ShouldContain($"UNCHANGED {Start}");
+    }
+
+    [Fact]
+    public async Task Update_AStartScriptChangedByHand_ShouldBeKept()
+    {
+        await InitializedAsync();
+        File.AppendAllText(RepoPath(Start), "rem our own option\r\n");
+
+        var (_, lines) = await Init("--update");
+
+        lines.ShouldContain(line => line.StartsWith($"KEPT {Start}: changed by hand", StringComparison.Ordinal));
+        Read(Start).ShouldContain("rem our own option");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("a helper agent of the requester's CLI")]
+    public async Task TheRequesterGuide_WithOrWithoutAFallback_ShouldCloseTheGateUntilAPersonOrAModelOpensIt(
+        string? fallback)
+    {
+        await InitializedAsync();
+        SetFallbackReviewer(fallback);
+        await InitializedAsync("--update");
+
+        var guide = Read(Requester);
+
+        guide.ShouldContain("In a new session, or after a restart of your CLI or of the machine, the gate is closed");
+        guide.ShouldContain("Only a person's or a model's act opens it, never a process's");
+        guide.ShouldContain("A progress letter does not open it");
+        guide.ShouldContain("| the person says Reviewer has stopped | closed | only a new word of the person's |");
+        guide.ShouldContain("With the gate open, `INBOX none` stops this");
+        guide.ShouldNotContain("then at any time, on any topic");
+    }
+
     [Fact]
     public async Task AFallbackReviewerSetAndRemoved_ShouldChangeTheRequesterGuideAlone_AndBringItBack()
     {
         await InitializedAsync();
-        string[] others = [Protocol, Reviewer, Codex, Watch];
+        string[] others = [Protocol, Reviewer, Codex, Watch, Start];
         var before = others.ToDictionary(path => path, Read);
         var readme = File.ReadAllText(Readme);
         const string fallback = "a helper agent of the requester's CLI";
@@ -984,7 +1063,9 @@ public sealed class InitCommandTests : IDisposable
             line.StartsWith("KEPT ", StringComparison.Ordinal) ||
             line.StartsWith("REMOVED ", StringComparison.Ordinal));
         Read(Requester).ShouldContain($"The fallback reviewer is {fallback}.");
-        Read(Requester).ShouldContain("## If Reviewer does not answer");
+        Read(Requester).ShouldContain("## If Reviewer is not asked, or does not answer");
+        Read(Requester).ShouldContain("With the gate closed, write no letter: give the request to the fallback reviewer");
+        Read(Requester).ShouldContain("With the gate closed, after `NO-RECEIPT` or `NO-REPLY`");
         foreach (var path in others)
         {
             Read(path).ShouldBe(before[path], path);

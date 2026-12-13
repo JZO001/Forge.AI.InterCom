@@ -7,11 +7,43 @@ says how a request goes.
 
 ## Before writing
 
-Write only when you expect an answer, and ask for it in the letter; then at any time, on any topic.
+Write only when you expect an answer, and ask for it in the letter; with the gate open (below), at any time, on any
+topic.
+
+### The gate
+
+In a new session, or after a restart of your CLI or of the machine, the gate is closed: write no letter to
+Reviewer. If you are not sure whether it opened in this session (after a compaction, say), it is closed.
+
+Only a person's or a model's act opens it, never a process's:
+
+- the person's word: Reviewer runs, or "write to it";
+- a receipt or a final reply of Reviewer's, published in this session after the gate last closed: `wait`'s
+  `RECEIPT` or `REPLY`, the watch's `LATE-RECEIPT`, or a `NEW` letter whose first line says `receipt` or `reply`.
+
+A progress letter does not open it: Reviewer's inbox writes one on its own for a request it has
+acknowledged, also after its CLI's turn has ended.
+
+| Event | The gate | Opened again by |
+| --- | --- | --- |
+| the person says Reviewer has stopped | closed | only a new word of the person's |
+| `status` says `QUIET` | closed | an answer of Reviewer's, or the person's word that it is back; run `status` again before the next letter |
+| a request ends with `NO-RECEIPT` | closed | a new receipt or final reply of Reviewer's, or the person's word |
+| a request ends with `NO-REPLY` | stays open | |
+
+With the gate closed, write no letter: go on as after `NO-RECEIPT` (below), and tell the person that
+Reviewer was not asked.
+
+### Right before a letter
 
 ```bash
 dotnet forge-intercom status
 ```
+
+`INBOX` is Reviewer's inbox, as one look on this machine sees it. With the gate open, `INBOX none` stops this
+letter, not the gate: tell the person that the look saw no inbox of Reviewer's on this machine, and handle
+the request as with the gate closed. With the gate closed, `INBOX running …` opens nothing: an inbox can outlive its CLI's turn, with nobody
+reading its output; you may ask the person.
 
 `QUIET` in its output means that Reviewer has not answered two requests: write no more until it answers or
 a person says it is back, and tell the person. `UNREAD` lines are letters of Reviewer's you have not read yet:

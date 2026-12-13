@@ -421,6 +421,7 @@ public sealed class RequesterCommandTests : IDisposable
         [
             $"MAILBOX {_box} (FORGE_INTERCOM_MAILBOX)",
             "WATCH none",
+            "INBOX none",
             "UNREAD 04_reviewer_to_requester.md: Answer",
             "UNREAD 05_reviewer_to_requester.md (unmarked: it closes no request): By hand",
             "OPEN 01_requester_to_reviewer.md no-receipt deadline=2026-12-12T10:02:00Z expired",
@@ -428,6 +429,59 @@ public sealed class RequesterCommandTests : IDisposable
             "QUIET 2 open requests passed their deadlines: write no more until the reviewer answers or a person " +
             "says it is back",
         ]);
+    }
+
+    private string ReviewerFolder => Path.Combine(_box, ".intercom", "reviewer");
+
+    [Fact]
+    public async Task Status_WhileTheReviewersInboxRuns_ShouldSayItRightAfterTheWatchLine()
+    {
+        var (_, slot, _) = await WatcherSlot.ClaimAsync(ReviewerFolder, replace: false, TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(10), TimeProvider.System, CancellationToken.None);
+        using (slot)
+        {
+            var (code, lines) = await _tool.RunAsync("status");
+
+            code.ShouldBe(ExitCodes.Done);
+            lines[1].ShouldBe("WATCH none");
+            lines[2].ShouldBe($"INBOX running {slot!.Instance.Describe()}");
+        }
+
+        (await _tool.RunAsync("status")).Lines[2].ShouldBe("INBOX none");
+    }
+
+    [Fact]
+    public async Task Status_WhileTheReviewersLockIsHeldWithoutAnInstanceFile_ShouldSayRunningWithAnUnknownInstance()
+    {
+        Directory.CreateDirectory(ReviewerFolder);
+        using var held = new FileStream(Path.Combine(ReviewerFolder, "watch.lock"), FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None);
+
+        (await _tool.RunAsync("status")).Lines[2].ShouldBe("INBOX running instance=unknown");
+    }
+
+    [Fact]
+    public async Task Status_WhenTheReviewerHasNoFolderYet_ShouldSayNoneAndNotCreateIt()
+    {
+        var (_, lines) = await _tool.RunAsync("status");
+
+        lines[2].ShouldBe("INBOX none");
+        Directory.Exists(ReviewerFolder).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Status_WhileItsOwnWatchRuns_ShouldNotTakeItForTheReviewersInbox()
+    {
+        using var stop = new CancellationTokenSource();
+        var (watch, output) = _tool.Start("watch --minutes 30", stop.Token);
+        await output.WaitForAsync("WATCHING", Patience);
+
+        var (_, lines) = await _tool.RunAsync("status");
+
+        lines[1].ShouldStartWith("WATCH running pid=");
+        lines[2].ShouldBe("INBOX none");
+        await stop.CancelAsync();
+        (await Finish(watch)).ShouldBe(ExitCodes.Done);
     }
 
     [Fact]

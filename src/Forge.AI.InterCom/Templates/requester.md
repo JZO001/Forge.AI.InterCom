@@ -7,11 +7,49 @@ says how a request goes.
 
 ## Before writing
 
-Write only when you expect an answer, and ask for it in the letter; then at any time, on any topic.
+Write only when you expect an answer, and ask for it in the letter; with the gate open (below), at any time, on any
+topic.
+
+### The gate
+
+In a new session, or after a restart of your CLI or of the machine, the gate is closed: write no letter to
+{{reviewer.name}}. If you are not sure whether it opened in this session (after a compaction, say), it is closed.
+
+Only a person's or a model's act opens it, never a process's:
+
+- the person's word: {{reviewer.name}} runs, or "write to it";
+- a receipt or a final reply of {{reviewer.name}}'s, published in this session after the gate last closed: `wait`'s
+  `RECEIPT` or `REPLY`, the watch's `LATE-RECEIPT`, or a `NEW` letter whose first line says `receipt` or `reply`.
+
+A progress letter does not open it: {{reviewer.name}}'s inbox writes one on its own for a request it has
+acknowledged, also after its CLI's turn has ended.
+
+| Event | The gate | Opened again by |
+| --- | --- | --- |
+| the person says {{reviewer.name}} has stopped | closed | only a new word of the person's |
+| `status` says `QUIET` | closed | an answer of {{reviewer.name}}'s, or the person's word that it is back; run `status` again before the next letter |
+| a request ends with `NO-RECEIPT` | closed | a new receipt or final reply of {{reviewer.name}}'s, or the person's word |
+| a request ends with `NO-REPLY` | stays open | |
+
+{{^fallbackReviewer}}
+With the gate closed, write no letter: go on as after `NO-RECEIPT` (below), and tell the person that
+{{reviewer.name}} was not asked.
+{{/fallbackReviewer}}
+{{#fallbackReviewer}}
+With the gate closed, write no letter: give the request to the fallback reviewer (below), and tell the person that
+{{reviewer.name}} was not asked.
+{{/fallbackReviewer}}
+
+### Right before a letter
 
 ```bash
 dotnet forge-intercom status
 ```
+
+`INBOX` is {{reviewer.name}}'s inbox, as one look on this machine sees it. With the gate open, `INBOX none` stops this
+letter, not the gate: tell the person that the look saw no inbox of {{reviewer.name}}'s on this machine, and handle
+the request as with the gate closed. With the gate closed, `INBOX running …` opens nothing: an inbox can outlive its CLI's turn, with nobody
+reading its output; you may ask the person.
 
 {{^fallbackReviewer}}
 `QUIET` in its output means that {{reviewer.name}} has not answered two requests: write no more until it answers or
@@ -78,11 +116,11 @@ Run it in the background, and act on its last line. On the way it writes `SENT <
 `wait <letter>` waits for a request sent earlier.
 {{#fallbackReviewer}}
 
-## If {{reviewer.name}} does not answer
+## If {{reviewer.name}} is not asked, or does not answer
 
 The fallback reviewer is {{fallbackReviewer}}.
-After `NO-RECEIPT` or `NO-REPLY`, and for every request while `status` says `QUIET`, ask it instead of going on
-alone:
+With the gate closed, after `NO-RECEIPT` or `NO-REPLY`, and for every request while `status` says `QUIET`, ask it
+instead of going on alone:
 
 - Give it the same letter: the branch, the worktree's absolute path, the base commit, the plan or the diff command,
   the checks you ran, and your questions. It sees neither your conversation nor a file you do not name: name the

@@ -35,6 +35,17 @@ internal sealed record WatcherInstance(string Id, int ProcessId, DateTimeOffset 
         .ToDictionary(group => group.Key, group => group.First()[1], StringComparer.Ordinal);
 }
 
+/// <summary>A look at a role's slot: its lock held or not, and the running instance when its file is readable.</summary>
+internal sealed record SlotLook(bool Held, WatcherInstance? Instance)
+{
+    public static SlotLook Free { get; } = new(false, null);
+
+    /// <summary>What the status lines say after their prefix: <c>none</c>, <c>running pid=… instance=… since=…</c>,
+    /// or <c>running instance=unknown</c> for a held lock without a readable instance file.</summary>
+    public string Describe() =>
+        !Held ? "none" : Instance is null ? "running instance=unknown" : $"running {Instance.Describe()}";
+}
+
 /// <summary>The outcome of claiming a role's watcher slot.</summary>
 internal enum ClaimOutcome
 {
@@ -192,9 +203,15 @@ internal sealed class WatcherSlot : IDisposable
         }
     }
 
-    /// <summary>The role's running watcher, if any: the lock is held and the instance file names it.</summary>
-    public static WatcherInstance? Running(string folder) =>
-        FileLock.IsHeld(Path.Combine(folder, LockFile)) ? ReadInstance(folder) : null;
+    /// <summary>
+    /// One look at a role's slot (plan, 22.3): whether its lock is held, and the instance file's description when it
+    /// can be read. The lock is the proof, the instance file only a description: a held lock without a readable
+    /// instance file (the moment a watcher starts, or a damaged file) is still a running watcher. "Held" is what
+    /// <see cref="FileLock.IsHeld"/> sees: the file could not be opened for reading with full sharing, which a
+    /// watcher's exclusive handle and another I/O error on that file look alike in. Nothing is created or written.
+    /// </summary>
+    public static SlotLook Probe(string folder) =>
+        FileLock.IsHeld(Path.Combine(folder, LockFile)) ? new SlotLook(true, ReadInstance(folder)) : SlotLook.Free;
 
     /// <summary>Whether a stop request names this instance.</summary>
     public bool StopRequested() => StopRequests(_folder, Instance.Id).Any();

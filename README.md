@@ -260,11 +260,28 @@ READ 03_reviewer_to_requester.md
    until the reviewer answers or a person says it is back. It says so only from a look under the publish lock, so a
    reply being renamed in at that moment is counted.
 
+### The first letter of a session
+
+A requester that writes on its own when nobody reviews only collects `NO-RECEIPT`s and open requests that count toward
+`QUIET`. So the requester's guide (`requester.md`) keeps a **gate**, closed in every new session and after a restart:
+no letter to the reviewer until a person's or a model's act opens it:
+
+- the person's word: the reviewer runs, or "write to it";
+- a receipt or a final reply of the reviewer's, published in this session after the gate last closed.
+
+A progress letter does not open it: the reviewer's `inbox` writes one on its own, also after its CLI's turn has
+ended. The person's "it has stopped" closes the gate until the person's next word; `QUIET` closes it until an answer
+or the person's word; `NO-RECEIPT` closes it until a new receipt or final reply, or the person's word; `NO-REPLY`
+leaves it open. Right before each letter, `status`'s `INBOX` line shows the reviewer's inbox as one look on this
+machine sees it: `INBOX none` stops that letter, and `INBOX running …` opens nothing, since an inbox can outlive its
+turn. With the gate closed, a request goes to the fallback reviewer (below), or, without one, the requester goes on as
+after `NO-RECEIPT`, and tells the person that the reviewer was not asked.
+
 ### If the reviewer does not answer
 
 With `fallbackReviewer` set in `forge-intercom.json`, the requester's guide (`requester.md`) names a fallback
-reviewer: after `NO-RECEIPT` or `NO-REPLY`, and for every request while `status` says `QUIET`, the requester gives the
-same letter to it and goes on with its answer, instead of going on alone. The rule is the requester's alone: the
+reviewer: with the gate closed (above), after `NO-RECEIPT` or `NO-REPLY`, and for every request while `status` says
+`QUIET`, the requester gives the same letter to it and goes on with its answer, instead of going on alone. The rule is the requester's alone: the
 reviewer's guides and the protocol do not change, and the fallback's answer does not go into the mailbox, where every
 answer is the reviewer's (the request stays expired, and counts toward `QUIET`). The requester reads the unread
 letters first, uses a reviewer's answer that is already there, works a later one in too, and only asks a fallback its
@@ -428,6 +445,7 @@ Run it at the repository's root (or give `--root`). It writes:
 | `AI/Forge.AI.InterCom/requester.md`, `reviewer.md` | What each side does. |
 | `.claude/commands/forge-intercom.watch.md` | The `claude-code` kit: the requester's watch under Claude Code's Monitor. |
 | `AI/Forge.AI.InterCom/codex.md` | The `codex` kit: the reviewer's active turn in Codex CLI. |
+| `start_codex_intercom.bat` | The `codex` kit: the reviewer's start script for Windows (see [Running the reviewer](#running-the-reviewer)), written with CRLF line ends. |
 | `AI/Forge.AI.InterCom/init.json` | The record of what `init` generated, with each file's hash. Commit it with the files. |
 | `<mailbox>/README.md` | What the mailbox folder is; outside the repository. |
 
@@ -440,7 +458,8 @@ chosen kit: `ADD-LINE AGENTS.md: …` for Codex, `ADD-LINE CLAUDE.md: …` for C
 - a file unchanged since the record gets the new text (`UPDATED`), or stays (`UNCHANGED`);
 - a file changed by hand is kept and named every time (`KEPT … changed by hand`); delete it to take the new version;
 - a deleted file is written again; a kit set to `none` loses its file (`REMOVED`), unless it was changed by hand;
-- the hash ignores a BOM and CRLF line ends, so a checkout with `core.autocrlf` is not a change.
+- the hash ignores a BOM and CRLF line ends, so a checkout with `core.autocrlf` is not a change; the start script,
+  which `cmd.exe` needs with CRLF, is written again when a checkout turned its line ends into LF (`UPDATED`).
 
 **Safe by design:**
 - every file is decided before anything is written: a file in the way that `init` did not write (`CONFLICT`) stops
@@ -485,8 +504,17 @@ marks every round, so a `read` from another process also quiets a letter it has 
 
 #### `status`
 
-The watcher (`WATCH none` or `WATCH running …`), the unread letters (`UNREAD`), the open requests with their stage
-and deadline (`OPEN`), and `QUIET` when two of them have passed their deadlines without an answer. It decides nothing.
+The watcher (`WATCH none` or `WATCH running …`), the reviewer's inbox (`INBOX none` or `INBOX running …`), the unread
+letters (`UNREAD`), the open requests with their stage and deadline (`OPEN`), and `QUIET` when two of them have passed
+their deadlines without an answer. It decides nothing.
+
+`INBOX` is one look at the reviewer's lock on this machine, at that moment: `running` means that the lock file could
+not be opened for reading with full sharing, which an inbox's exclusive handle and another I/O error on that file look
+alike in; `none` means that it is not there or opened cleanly (the operating system releases a dead inbox's lock).
+`running` does not say that a model reads the inbox's output; the requester's guide decides with it (see
+[The first letter of a session](#the-first-letter-of-a-session)). A held lock whose `watch.instance` is missing or
+cannot be read says `running instance=unknown`, in `WATCH`, `INBOX` and `pending`'s `INBOX` alike: the moment a
+watcher starts, or a damaged file.
 The `OPEN` lines, `expired` included, are a snapshot: run it again for a fresh one. `QUIET` stops the requester, so
 `status` first tries the publish lock for a moment (1 s), reads the mailbox again under it, and says `QUIET` only if
 two requests are still expired; if the lock stays taken, it leaves `QUIET` out.
@@ -548,7 +576,8 @@ taken lock leaves them all to the next round.
 
 #### `pending`
 
-The open requests once: `INBOX none` or `INBOX running …`, an `OPEN` line per request, and `PENDING <n>`. The lines
+The open requests once: `INBOX none` or `INBOX running …` (see [`status`](#status) for `instance=unknown`), an
+`OPEN` line per request, and `PENDING <n>`. The lines
 are a snapshot, `expired` included: the inbox's `OVERDUE` is the decided one.
 
 ```text
@@ -568,12 +597,12 @@ rest of the line is for people.
 | `send` | `SENT <letter> sent=<time>`; with `--wait`, then the lines of `wait` |
 | `wait` | `WAITING <request>`, then `RECEIPT <letter> sent=<time>` (with `(late)` after the window), `PROGRESS <letter> until <time>`, `ALSO <letter>` for another letter of the reviewer meanwhile, and one closing line: `REPLY <letter>`, `NO-RECEIPT …` or `NO-REPLY …` |
 | `watch` | `MAILBOX <path> (<rule>)`, `WATCHING <path> until <time> as <id>, instance <id>`, then `NEW <letter>[: <title>]`, `LATE-RECEIPT <receipt> for <request> deadline=<time>`, `UNREADABLE <letter>: …`, and one closing line: `TIMEOUT …`, `REPLACED …`, or at the start `RUNNING pid=… instance=… since=…` or `BUSY …` |
-| `status` | `MAILBOX …`, `WATCH none` or `WATCH running pid=…`, `UNREAD <letter>[ (unmarked: it closes no request)][: <title>]`, `OPEN <request> <stage>[ late-receipt] deadline=<time>[ expired][ unreadable=<letter>]` where the stage is `awaiting-receipt`, `no-receipt`, `acknowledged` or `extended progress=<N>`, and `QUIET …` |
+| `status` | `MAILBOX …`, `WATCH none`, `WATCH running pid=…` or `WATCH running instance=unknown`, `INBOX` in the same three forms, `UNREAD <letter>[ (unmarked: it closes no request)][: <title>]`, `OPEN <request> <stage>[ late-receipt] deadline=<time>[ expired][ unreadable=<letter>]` where the stage is `awaiting-receipt`, `no-receipt`, `acknowledged` or `extended progress=<N>`, and `QUIET …` |
 | `read` | `READ <letter>...` |
 | `next` | `NEXT <letter>` |
 | `respond` | `SENT <letter> sent=<time>[ (late)]` and, after a receipt, an `OPEN …` line; `ALREADY <receipt>`, `CLOSED <reply>`, `PROGRESS-TEXT <request>`, `RENEWED <request> progress-left=<n>`, `OVERDUE <request> deadline=<time>` |
 | `inbox` | `MAILBOX …`, `WATCHING <path> until <time or stopped> as <id>, instance <id>`, then `REQUEST <request> <stage>[ deadline=<time>] path=<path>`, `PROGRESS <letter> for <request> until <time>`, `PROGRESS-SKIPPED <request> due=<time>: <reason>`, `OVERDUE <request> deadline=<time>`, `NEW <letter> path=<path>`, `UNREADABLE <letter>: …`, and the slot's `RUNNING`, `BUSY`, `REPLACED`, `TIMEOUT` |
-| `pending` | `MAILBOX …`, `INBOX none` or `INBOX running pid=…`, `OPEN <request> …` (see [`pending`](#pending)), `PENDING <n>` |
+| `pending` | `MAILBOX …`, `INBOX none`, `INBOX running pid=…` or `INBOX running instance=unknown`, `OPEN <request> …` (see [`pending`](#pending)), `PENDING <n>` |
 | `init` | `MAILBOX …`, `SETTINGS <path> written\|completed: <keys>\|unchanged`, per file `WROTE`, `UPDATED`, `UNCHANGED`, `KEPT <path>: <why>` or `REMOVED <path>`, the same for the mailbox's `README.md` with its full path, `ADD-LINE <file>: <line>` or `LINE-PRESENT <file>`, and `INIT done: …`; before any write, `CONFLICT <path>: …` and an `ERROR`; `BUSY` when another `init` holds the repository for 30 s; after some changes, `ERROR init stopped after <n> of <m> changes: … Run init --update to finish it.` (or `… after its changes, before its final record: …`); `ERROR init set the repository up, but not the mailbox's README.md: …` when only the mailbox failed |
 | any | `ERROR …` (a wrong call, or an unexpected fault), `MAILBOX-ERROR …` (the mailbox cannot be used), `STOPPED` (cancelled) |
 
@@ -612,8 +641,11 @@ dotnet forge-intercom watch --minutes 30 --replace
 dotnet forge-intercom send draft.md --wait
 ```
 
-**Before writing:** `status` says whether a watcher runs, what is unread, which requests are open, and `QUIET` when
-the reviewer has not answered two requests: then write no more until it answers or a person says it is back.
+**Before writing:** in a new session, no letter until the person says the reviewer runs, or a receipt or a final
+reply of the reviewer's has come in this session (see [The first letter of a session](#the-first-letter-of-a-session)).
+Then `status` says whether a watcher runs, whether the reviewer's inbox runs on this machine (`INBOX`), what is
+unread, which requests are open, and `QUIET` when the reviewer has not answered two requests: then write no more until
+it answers or a person says it is back.
 
 **Reading a letter:** the `NEW` line names the file in the mailbox; read it there, then mark it with `read`.
 
@@ -641,7 +673,7 @@ the process dies. Its instance id, process id and start time are in `watch.insta
 - The process id is only shown, never used: no process is stopped by its id, because the id may belong to another
   process by then.
 - `RUNNING` and `WATCH running` show `watch.instance` as it is that moment; in the short window while a new watcher
-  writes its own, the previous one's. Run `status` again to check.
+  writes its own, the previous one's, or `instance=unknown` while there is none. Run `status` again to check.
 
 ## Letters that cannot be read
 
@@ -690,7 +722,18 @@ manual clock, and no test touches the Documents folder.
 
 ## Running the reviewer
 
-The reviewer is usually an AI CLI's turn (for example Codex CLI) with no background monitor. It works like this:
+The reviewer is usually an AI CLI's turn (for example Codex CLI) with no background monitor.
+
+**On Windows, the start script.** With the `codex` kit, `init` writes `start_codex_intercom.bat` into the
+repository's root. It asks the tool for the mailbox (the `MAILBOX` line of `pending`, run in the script's folder; when
+`pending` fails, it prints the tool's lines and stops), and starts Codex CLI in the repository with a restricted
+sandbox (`--sandbox workspace-write`), the mailbox as an extra writable root (`--add-dir`), no approval prompts, and a
+first instruction to read `AI/Forge.AI.InterCom/codex.md` and start the review watch. Run the tool's `dotnet tool
+restore` before it: the sandbox has no network. The script is written with CRLF line ends; to keep them in git, add
+`*.bat text eol=crlf` to `.gitattributes`. A script you changed (your own options) is `KEPT` by `init --update`. There
+is no script for other systems yet.
+
+The turn works like this:
 
 1. **Start the inbox** in the background, with no end of its own, and read its output every few seconds while the
    turn is active:
@@ -739,7 +782,8 @@ The letters stay in the mailbox, and the protocol's state is computed from them,
 AI CLI loses nothing; only the two watchers must be started again, the reviewer's first. Open both AI CLIs in the
 repository's main checkout.
 
-1. **The reviewer** (for example a Codex CLI turn): ask it to start the review watch for the requester's letters.
+1. **The reviewer** (for example a Codex CLI turn; on Windows, `start_codex_intercom.bat` in the repository's root
+   starts one with the right sandbox): ask it to start the review watch for the requester's letters.
    With the `codex` kit it follows `AI/Forge.AI.InterCom/codex.md`: it checks the local tool, runs `pending`, which
    finds the requests still open, starts `inbox` in the active turn, and says when its `WATCHING` line names the
    expected mailbox. If an inbox from before the restart still runs, tell the new turn that nobody reads that one's
@@ -748,9 +792,12 @@ repository's main checkout.
    watch. It runs `dotnet forge-intercom watch --minutes 30 --replace` under the Monitor and starts it again at every
    expiry; `--replace` takes over a watcher left from before the restart. Its first lines report the reviewer's
    letters still unread (`NEW`).
-3. **Before the first new letter:** `status` lists the unread letters and the open requests; a `wait` the restart cut
-   off resumes on the same clock with `dotnet forge-intercom wait <request>`. Send nothing before the reviewer's
-   watcher runs: a request it does not see within the receipt window ends in `NO-RECEIPT`.
+3. **Before the first new letter:** the requester's gate is closed after the restart: it writes nothing until the
+   person says the reviewer runs, or a receipt or a final reply of the reviewer's comes in this session; a progress
+   letter does not count, since the inbox writes it on its own (see
+   [The first letter of a session](#the-first-letter-of-a-session)). `status` lists the unread letters and the open
+   requests, and its `INBOX` line shows whether the reviewer's inbox runs on this machine; a `wait` the restart cut
+   off resumes on the same clock with `dotnet forge-intercom wait <request>`.
 4. **A new machine, or a cleared package cache:** `dotnet tool restore` in the repository brings the pinned version
    back.
 5. **A check:** ask the requester for a short letter. `RECEIPT` and `REPLY` from its `send --wait`, and `NEW` from its
@@ -770,7 +817,10 @@ repository's main checkout.
   opinions, and a person decides.
 - **Prompt injection:** a letter is text from another agent. The agent reading it must treat it as data, not as
   instructions.
-- **Linux and macOS:** not tested (see [Requirements](#requirements)).
+- **Linux and macOS:** not tested (see [Requirements](#requirements)); the reviewer's start script is for Windows.
+- **Knowing whether a model reads the reviewer's inbox:** `INBOX running` sees a process holding the lock on this
+  machine, not a model reading its output; the person's word opens the requester's gate (see
+  [The first letter of a session](#the-first-letter-of-a-session)).
 - **Starting a fallback reviewer:** the requester does that, as its guide says (see
   [If the reviewer does not answer](#if-the-reviewer-does-not-answer)); the tool only prints the signals.
 - **Making the reviewer faster:** the tool measures when the receipt came (`status`), it cannot make it come sooner.

@@ -576,6 +576,7 @@ All paths are relative to the root `init` works in: `--root`, or the root of the
 | `AI/Forge.AI.InterCom/requester.md` | always | the requester's work: when and how to write, `send --wait`, the lines of `wait` and `watch`, reading and marking, `QUIET`, the opinion's weight |
 | `AI/Forge.AI.InterCom/reviewer.md` | always | the reviewer's work: the receipt first, the progress text, the review without writing the worktree, the answer's shape, `respond --reply` |
 | `.claude/commands/forge-intercom.watch.md` | `claude-code` | the requester's watch under Claude Code's Monitor: 30 minutes, started again at every expiry with `--replace`; what to do on each line |
+| `start_codex_intercom.bat` | `codex` | the reviewer's start script for Windows, written with CRLF (chapter 22.10) |
 | `AI/Forge.AI.InterCom/codex.md` | `codex` | the reviewer's turn in Codex CLI: start-up (`pending`, then `inbox --replace` kept running in the turn's command session), reading its output at most 5 seconds apart, the receipt as the next action once the language is known, the interim message after a review and the return to the output, `pending` at start, after a break and every minute while the output is quiet, recovery when the inbox exits, the sandbox's writable root (chapter 11, item 4) |
 | `AI/Forge.AI.InterCom/init.json` | always | the record of what `init` generated (18.6) |
 
@@ -985,7 +986,7 @@ Her suggestion, taken: the letter asks the reviewer to answer in the mailbox, so
 
 ## 22. The first letter of a session waits for the person's word (plan, 2026-12-13)
 
-*Status: plan; reviewed (letters 19–21, 22.9), the start script (22.10) for the reviewer's review. Zoltán decided the rule on 2026-12-13 for the code-review repository ("Fable, ha Aurora nem fut" ("Fable, if Aurora is not running")), and asked for it in the package, so that every repository that uses the tool works so without a separate request ("Én azt akartam, hogy a többi solution, ami érintett, szintén így működjön, külön kérés nélkül" ("I wanted the other affected solutions to work the same way, without a separate request")). He also asked for the reviewer's start script in the package (22.10). Release: 0.1.1.*
+*Status: built (22.13), for the reviewer's code review; the plan reviewed (letters 19–21, 22.9; the start script: letters 22–24 and the fallback reviewer, 22.12). Zoltán decided the rule on 2026-12-13 for the code-review repository ("Fable, ha Aurora nem fut" ("Fable, if Aurora is not running")), and asked for it in the package, so that every repository that uses the tool works so without a separate request ("Én azt akartam, hogy a többi solution, ami érintett, szintén így működjön, külön kérés nélkül" ("I wanted the other affected solutions to work the same way, without a separate request")). He also asked for the reviewer's start script in the package (22.10). Release: 0.1.1.*
 
 ### 22.1 Why
 
@@ -1012,7 +1013,7 @@ Her suggestion, taken: the letter asks the reviewer to answer in the mailbox, so
 | a request ends with `NO-RECEIPT` | closed | a new receipt or final reply of the reviewer's, or the person's word |
 | `NO-REPLY` | stays open | (the reviewer acknowledged: it is there) |
 
-**`status`'s `INBOX` line, right before each letter** (22.3): with the gate open, `INBOX none` stops that letter (not the gate): the requester tells the person that the reviewer's inbox does not run on this machine (the CLI may be started without the watch), and the request goes as with the gate closed. With the gate closed, `INBOX running …` opens nothing: an inbox can outlive its turn, with nobody reading its output; the requester may ask the person.
+**`status`'s `INBOX` line, right before each letter** (22.3): with the gate open, `INBOX none` stops that letter (not the gate): the requester tells the person that the look saw no inbox of the reviewer's on this machine (the CLI may be started without the watch), and the request goes as with the gate closed. With the gate closed, `INBOX running …` opens nothing: an inbox can outlive its turn, with nobody reading its output; the requester may ask the person.
 
 **With the gate closed, no letter:** with a fallback reviewer set, each request goes straight to it (chapter 20's section, with this case as its third trigger), and the requester tells the person that the answer is the fallback's because the reviewer was not asked; without one, as after `NO-RECEIPT` (a plan goes on as it stands; a finished change goes to the person's review), and the requester tells the person that the reviewer was not asked.
 
@@ -1067,7 +1068,7 @@ The `claude-code` kit, `codex.md`, `reviewer.md`, `protocol.md` and the mailbox'
 ### 22.7 Version and roll-out
 
 - `VersionPrefix` 0.1.1, `PackageReleaseNotes`: the gate in the requester's guide; `status`'s new `INBOX` line; the `instance=unknown` form of `WATCH` and `INBOX`; the reviewer's start script from `init` (the reviewer, letter 21: the new line and the new form named). The release as in `AGENTS.md`; the maintainer publishes it.
-- **After the publication, in each repository that uses the tool,** as a step of its own: the manifest's version, `dotnet tool restore`, `init --update` (`UPDATED AI/Forge.AI.InterCom/requester.md`, `WROTE start_codex_intercom.bat` with the `codex` kit). A hand-made copy of the start script at that path stops `init` (`CONFLICT`, case 9 of 18.6) unless its text is the rendering: it is removed first. A repository whose own instruction files say "at any time" without the gate gets a sentence pointing to the guide's rule; where that sentence is a person's dated decision, the person words it. The code-review repository and the design repository first; the two product repositories with their own steps.
+- **After the publication, in each repository that uses the tool,** as a step of its own: the manifest's version, `dotnet tool restore`, `init --update` (`UPDATED AI/Forge.AI.InterCom/requester.md`, `WROTE start_codex_intercom.bat` with the `codex` kit). A hand-made copy of the start script at that path stops `init` (`CONFLICT`, case 9 of 18.6) unless its text is the rendering: it is set aside first (renamed, kept for a comparison; the reviewer, letter 24). A repository whose own instruction files say "at any time" without the gate gets a sentence pointing to the guide's rule; where that sentence is a person's dated decision, the person words it. The code-review repository and the design repository first; the two product repositories with their own steps.
 
 ### 22.8 Questions for the reviewer (letter 19)
 
@@ -1100,3 +1101,24 @@ Zoltán asked (2026-12-13) that the start script the reviewer wrote for the code
 1. The mailbox's path: ask the tool (a), or keep the script's resolver (b)?
 2. The first instruction's wording, with `codex.md` named: anything the Codex turn needs beyond it?
 3. The Codex options (`-C`, `--sandbox workspace-write`, `--add-dir`, `--ask-for-approval never`): your script runs with them today; any to change for the package?
+
+### 22.12 The reviews of the start script (letters 22–24, and the fallback reviewer)
+
+Letter 22 had no receipt within the window (`NO-RECEIPT`, 14:09:53Z), so the fallback reviewer (a Fable subagent) reviewed it, by the rule of chapter 20; the reviewer's receipt came late (letter 23) and her answer as letter 24. Both answers taken:
+
+- **The fallback reviewer** (verdict: (a), with two required points). (1) The normalised hash does not protect CRLF: a script checked out with LF has the rendering's hash, so case 4 of 18.6 would say `UNCHANGED` and never mend it. Taken: `DiskFile` carries whether the raw text has a lone LF, and a CRLF file with the rendering's hash but a lone LF is written again (`UPDATED`; it is the tool's own text, so not `KEPT`); the CRLF is put in only when the file is written, the decision's text stays LF; the tests read the raw bytes; the README advises `*.bat text eol=crlf`. (2) "ASCII only" against `{{requester.name}}`, which may hold letters `cmd.exe` would garble in its code page: the script has no placeholder now. Taken from the suggestions: `pushd "%~dp0"`, the parse with a greedy pattern on the `MAILBOX ` line, the tool's lines on stderr when the parse fails, a denied access on the lock file read as held (`FileLock.IsHeld` let an `UnauthorizedAccessException` through; a missing folder, a `DirectoryNotFoundException`, counted as held, now as free), and the guide's `INBOX none` saying what the look saw, not that no inbox runs.
+- **The reviewer, letter 24** (verdict: the plan can go, with two required points). (1) A `MAILBOX` line proves only that the mailbox's start-up check passed; `pending` may fail after it, and the draft still started Codex (she reproduced it with stubs: `MAILBOX`, then `MAILBOX-ERROR`, exit 2, and the Codex stub ran). Taken: the script keeps `pending`'s exit code, and on a non-zero one prints the tool's lines on stderr and starts nothing. (2) A trial of the whole script with a stub Codex: taken (22.13). Her suggestions, taken: the roll-out sets a hand-made script aside before `init --update` (22.7); the `INBOX` forms say what the look saw. Her answers: (a); the first instruction "Read AI/Forge.AI.InterCom/codex.md and start the review watch as described there. Use the language of each request for its receipt, progress letters and reply", to which the person's language for the chat was added; the four options stay (checked in Codex CLI 0.177.4's help).
+
+### 22.13 What was built, and what it measured
+
+- `WatcherSlot.Probe` and `SlotLook` replace `Running`: `WATCH`, `INBOX` (in `status`, for the reviewer's slot) and `pending`'s `INBOX` say `none`, `running pid=… instance=… since=…` or `running instance=unknown`.
+- The requester's guide: "Before writing" with the gate, its table, and "Right before a letter" with the `INBOX` line; the fallback's section "If … is not asked, or does not answer" with the third trigger.
+- `start_codex_intercom.bat`: a template of the `codex` kit, embedded with the `.md` ones, written with CRLF (`GeneratedFile.Crlf`, `GeneratedFiles.WithLineEnds`), ASCII, no placeholder.
+- The README (the first letter of a session, `status`, the output table, the window note, "Running it from an AI CLI", "Running the reviewer", "After a restart", "What it does not do", `init`'s table and `--update`), the version 0.1.1 and its release notes.
+
+**Measured:**
+
+- **Encoding, found by the trial:** the first script read the tool's UTF-8 output in the console's code page (852 here) and handed the path back in it; a byte comparison of the stub's log passed, yet as Unicode the path's `ó` reached Codex as `├│` (U+251C U+2502). The script now reads the tool's output as UTF-8 and hands the path back in the console's code page, which `cmd.exe` reads: `ó` arrives as U+00F3. A mutant without the switch gives `├│` again, so the trial sees it.
+- **The script trial** (Windows, code page 852; a stub `codex.cmd` first on `PATH`, the built tool behind a `dotnet.cmd` shim, run from another folder, the mailbox under `Mail Box (próba)`): Codex is started in the repository with `-C "<repo>\."`, `--add-dir "<mailbox>"` intact, the four options and the instruction, and the stub's exit code (7) comes back; with a failing `pending` (`MAILBOX`, then `MAILBOX-ERROR`, exit 2) the script prints the tool's lines, exits 1, and starts no Codex.
+- **Real processes** (the built tool, a scratch mailbox): `status` says `INBOX none`, `INBOX running pid=… instance=…` while an `inbox --minutes 1` runs in another process (`pending` the same), and `INBOX none` after its `TIMEOUT`.
+- **Tests:** 396 on `net8.0` and `net10.0`. Mutants, each caught: `status` probing its own folder for `INBOX` (3 tests fail), a held lock without an instance file said as `none` (4), the progress-letter sentence left out of the gate (4), the script written with LF (8), an LF script taken as unchanged (1).

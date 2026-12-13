@@ -463,6 +463,17 @@ public sealed class ReviewerCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Pending_WhileTheInboxLockIsHeldWithoutAnInstanceFile_ShouldSayRunningWithAnUnknownInstance()
+    {
+        var folder = Path.Combine(_box, ".intercom", "reviewer");
+        Directory.CreateDirectory(folder);
+        using var held = new FileStream(Path.Combine(folder, "watch.lock"), FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None);
+
+        (await Run("pending")).Lines[1].ShouldBe("INBOX running instance=unknown");
+    }
+
+    [Fact]
     public async Task Inbox_ShouldReportEveryOpenRequestOnce_AndRunUntilStopped()
     {
         var request = await SendAsync();

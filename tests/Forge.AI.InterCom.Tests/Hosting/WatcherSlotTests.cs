@@ -55,7 +55,7 @@ public sealed class WatcherSlotTests : IDisposable
         using (slot)
         {
             outcome.ShouldBe(ClaimOutcome.Claimed);
-            WatcherSlot.Running(_folder)!.Id.ShouldBe(slot!.Instance.Id);
+            WatcherSlot.Probe(_folder).Instance!.Id.ShouldBe(slot!.Instance.Id);
         }
     }
 
@@ -147,6 +147,55 @@ public sealed class WatcherSlotTests : IDisposable
     }
 
     [Fact]
+    public void Probe_WhenTheFolderIsNotThere_ShouldSayNoneAndCreateNothing()
+    {
+        var look = WatcherSlot.Probe(_folder);
+
+        look.ShouldBe(SlotLook.Free);
+        look.Describe().ShouldBe("none");
+        Directory.Exists(_folder).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Probe_WhenAKilledWatcherLeftItsFiles_ShouldSayNone()
+    {
+        KilledWatcherLeftovers();
+
+        WatcherSlot.Probe(_folder).Describe().ShouldBe("none");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not an instance line")]
+    public void Probe_WhenTheLockIsHeldWithoutAReadableInstanceFile_ShouldSayRunningWithAnUnknownInstance(
+        string? instanceText)
+    {
+        Directory.CreateDirectory(_folder);
+        if (instanceText is not null)
+        {
+            File.WriteAllText(InstanceFile, instanceText);
+        }
+
+        using var held = new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
+        var look = WatcherSlot.Probe(_folder);
+
+        look.Held.ShouldBeTrue();
+        look.Instance.ShouldBeNull();
+        look.Describe().ShouldBe("running instance=unknown");
+    }
+
+    [Fact]
+    public async Task Probe_WhileAWatcherRuns_ShouldDescribeItsInstance()
+    {
+        var (_, slot, _) = await Claim(replace: false);
+        using (slot)
+        {
+            WatcherSlot.Probe(_folder).Describe().ShouldBe($"running {slot!.Instance.Describe()}");
+        }
+    }
+
+    [Fact]
     public async Task ASecondWatcher_ShouldSeeTheFirstRunning()
     {
         var (outcome, slot, _) = await Claim(replace: false);
@@ -158,10 +207,10 @@ public sealed class WatcherSlotTests : IDisposable
 
             second.Outcome.ShouldBe(ClaimOutcome.Running);
             second.Other!.Id.ShouldBe(slot!.Instance.Id);
-            WatcherSlot.Running(_folder)!.Id.ShouldBe(slot.Instance.Id);
+            WatcherSlot.Probe(_folder).Instance!.Id.ShouldBe(slot.Instance.Id);
         }
 
-        WatcherSlot.Running(_folder).ShouldBeNull();
+        WatcherSlot.Probe(_folder).ShouldBe(SlotLook.Free);
         File.Exists(InstanceFile).ShouldBeFalse();
     }
 
