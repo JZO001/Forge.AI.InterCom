@@ -1889,3 +1889,56 @@ need no second look; points 1 and 2 closed. Taken, all of it, as 27.3 and 27.6 n
   runs (a `.cmd` shim starts a chain at once), its handle is not inherited, breakaway is not allowed, and Constrained
   Language Mode is named; the `WAKE-UNKNOWN` path is right once the reset is the full window's, and 12 hours is about
   48 cheap refusals; no second writer, given the wait for the job to empty.
+
+### 27.11 What was built, and the choices made while building it
+
+- **The files:** `codex-unattended.ps1` and `start_codex_intercom_unattended.bat` in the templates, embedded with the
+  others (`Templates/*.ps1` added to the project), two entries of the `codex` kit in `GeneratedFiles` (the batch file
+  with CRLF, the script with LF); `init` writes them, `--reviewer-kit none` does not, and a hand change is `KEPT`.
+- **Codex in the job before it runs:** the script starts `cmd.exe`, which waits for a line on its input, puts it into
+  the job, and only then sends the line; `cmd.exe` then starts Codex, whose input is closed. The values reach it
+  through the environment (`INTERCOM_RUN_*`; not `FORGE_INTERCOM_*`, which the tool reads), so no path passes through a
+  code page; the prompts have no double quote, percent sign or caret.
+- **`-c approval_policy=never`** without TOML's quotes: a quote does not survive `cmd.exe`'s quoting, and Codex reads a
+  value that does not parse as TOML as a literal string (its help). The live trial reads the policy from
+  `thread_settings_applied`.
+- **The wake instruction** names `--replace` only to forbid it ("`inbox` without `--replace`"); the test pins that it
+  never says `inbox --replace`.
+- **The reached type:** any value but `null` counts as another quota, until a sample shows what a window's own limit
+  writes there. Both paths wake at a full window's reset when there is one; only the line and the bound differ.
+- **No `thread.started`** is a start that failed, and counts as a failure; a session without its log is
+  `WAKE-UNKNOWN no session log`. The 12 hours count from the first `WAKE-UNKNOWN` of an unbroken row; a clear limit or
+  any other end breaks it.
+- **A line the writer had not finished** does not parse, and is skipped. An explicit skip of the last line was built
+  first, and a mutant showed it redundant (the fixture's result stayed); it would also have dropped a complete last
+  line without its line end, so it went.
+- **The time parameters are fractional** (`-RetryMinutes 0.1`), so the trial runs in minutes.
+- **The console:** in a window the script's lines are right; redirected, they come in the console's code page (seen in
+  the trial: `ó` as `�`). The logs are UTF-8.
+
+**Checked:**
+
+- **Tests:** 489 on `net8.0` and `net10.0`. `CodexUnattendedTests`: the text (the contract, no `resume`, no take-over,
+  the bounds, no backtick, ASCII), and the decision on eleven session logs under Windows PowerShell 5.1: the measured
+  stop of 27.1 (`WAKE-UNKNOWN` at the 5-hour reset plus 10 seconds, `reached workspace_member_credits_depleted`), a
+  clear 5-hour limit, a weekly one, both, a past reset, no `codex` entry, no full window, a non-limit end after a
+  limit, a quoted limit in a record that is not an `event_msg`, a partial last line, and no log. `InitCommandTests`:
+  both files written with the `codex` kit, recorded, CRLF and ASCII for the batch file, LF and ASCII for the script,
+  none without the kit, the script `KEPT` after a hand change.
+- **Mutants,** each caught: the reached type read from the `codex` entry (1 test fails), any window taken as full (5),
+  no `event_msg` check (1), no margin (5), the batch file written with LF (1).
+- **The trial** (a stub `codex.cmd` first on `PATH` that records its call and writes a session log as Codex 0.177
+  does; the built tool behind a `dotnet.cmd` shim; the repository under `Próba repo (日本)`, the mailbox under
+  `Mail Box (próba 日本)`; Windows PowerShell 5.1): S1, through the batch file: the contract arrives intact, the
+  non-ASCII paths too, the input is closed and empty, the wake comes 10.4 seconds after the reset with the same
+  contract and the wake instruction, a restart with its own, and two quick ends stop it (exit code 2); the logs are
+  named by the repository, the time, the run and the session. S2: credits depleted: the first try at the full
+  window's reset plus 10 seconds (11.4 s measured), then every `-RetryMinutes`, then the bound stops it. S3: a run
+  without events is cut, and the stub and its sleeping child end with the job. S4: an inbox the run started was
+  `WATCHING`, ends with the job, and `pending` then says `INBOX none`, so the next run starts. S5: an inbox started
+  during the wait stops the script before the wake, and runs on. S6: 20 000 lines on each stream do not hang it. S7: a
+  failing `pending` starts no Codex (exit code 1). S8: a session without its log gives `WAKE-UNKNOWN no session log`,
+  and no session at all a failure. S9: closing the script ends the stub and its child.
+- **Not yet:** the live trial with the real Codex (the isolation, the approval policy in `thread_settings_applied`,
+  whether the processes of Codex's sandbox stay in the job, and a real limit), and the requester's side; both wait
+  for the reviewer and for the next limit.

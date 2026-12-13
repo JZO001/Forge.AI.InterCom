@@ -30,8 +30,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The requester's guide as the tool wrote it before the fallback reviewer (plan, chapter 20.6). -->
-    <EmbeddedResource Include="TestData/*.md" LogicalName="Forge.AI.InterCom.Tests.TestData.%(Filename)%(Extension)" />
+    <!-- The requester's guide as the tool wrote it before the fallback reviewer (plan, chapter 20.6), and the Codex
+         session logs the unattended start's decision is tried on (plan, chapter 27.6). -->
+    <EmbeddedResource Include="TestData/*.md;TestData/*.jsonl" LogicalName="Forge.AI.InterCom.Tests.TestData.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

@@ -22,6 +22,8 @@ internal static partial class Templates
     public const string Codex = "codex.md";
     public const string MailboxReadme = "mailbox-readme.md";
     public const string CodexStart = "start_codex_intercom.bat";
+    public const string CodexUnattended = "codex-unattended.ps1";
+    public const string CodexUnattendedStart = "start_codex_intercom_unattended.bat";
 
     /// <summary>The first line of the mailbox's <c>README.md</c> while it is the tool's (plan, chapter 18.7).</summary>
     public const string ReadmeMarker = "<!-- forge-intercom: mailbox readme -->";
@@ -32,7 +34,8 @@ internal static partial class Templates
 
     /// <summary>Every template's name.</summary>
     public static IReadOnlyList<string> All { get; } =
-        [Protocol, Requester, Reviewer, ClaudeCodeWatch, Codex, CodexStart, MailboxReadme];
+        [Protocol, Requester, Reviewer, ClaudeCodeWatch, Codex, CodexStart, CodexUnattended, CodexUnattendedStart,
+            MailboxReadme];
 
     /// <summary>A template's text, as embedded, with LF line ends.</summary>
     public static string Load(string name)

@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-13T11:50:00.000Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex","limit_name":null,"primary":{"used_percent":100.0,"window_minutes":300,"resets_at":1797167000},"secondary":{"used_percent":47.0,"window_minutes":10080,"resets_at":1797691877},"credits":null,"plan_type":"plus","rate_limit_reached_type":null}}}
+{"timestamp":"2026-12-13T11:52:00.000Z","type":"event_msg","payload":{"type":"task_complet
