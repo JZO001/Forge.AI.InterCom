@@ -6,8 +6,8 @@ The protocol is in [protocol.md](protocol.md). This file says when to ask and ho
 
 ## When to ask
 
-The repository's own rules say when to ask Reviewer; a rule of theirs on an occasion replaces that default,
-and the others stay. The defaults:
+The repository's own rules say when to ask Reviewer; a rule of theirs on an occasion replaces the default
+for it, and the others stay. The defaults:
 
 1. **A plan**, when it is ready, before the coding starts: a plan you would put before the person goes to
    Reviewer first. If your CLI's mode forbids writing now (a read-only plan mode), show the plan to the person
@@ -16,11 +16,11 @@ and the others stay. The defaults:
    before you bring it to the person.
 3. **A follow-up**, when an answer has required points: fix each, or say why you do not take it, then ask in a new
    letter (below) whether Reviewer takes them as closed. Bring the plan or the change to the person when it
-   does, or when no answer comes: then as `NO-RECEIPT` and `NO-REPLY` say below. At most two follow-ups for a plan or
-   a change, whoever answers them; the required points still open after the second, and a point you did not take that
-   is still held open, go to the person, with both views. No follow-up is needed when the answer's verdict says the
-   fixes need no second look. A point under "Found late" is fixed or goes to the person by name; it starts no
-   follow-up of its own.
+   does. When the follow-up gets no answer, act as `NO-RECEIPT` and `NO-REPLY` say below, then bring the plan or the
+   change to the person with what you know. At most two follow-ups for a plan or a change, whoever answers them; the
+   required points still open after the second, and a point you did not take that is still held open, go to the person,
+   with both views. No follow-up is needed when the answer's verdict says the fixes need no second look. A point under
+   "Found late" is fixed or goes to the person by name; it starts no follow-up of its own.
 
 Beyond these, you may ask at any time, on any topic; write only when you expect an answer, and say so in the letter.
 Every occasion passes the gate (below): with it closed, no letter is written, and the occasion is handled as the gate
@@ -132,9 +132,9 @@ It ends with one of these; act on it:
 - `REPLY <letter>`: the answer is there: read it (below);
 - `NO-RECEIPT …`: no receipt within 2 minutes: Reviewer is not there; go on with your own judgment,
   and say so to the person;
-- `NO-REPLY …`: acknowledged, but no answer by the deadline: for a plan, go on with it as it stands; for a finished
-  change, ask the person's review, and say that Reviewer's has not arrived. Work a later answer in when it
-  comes.
+- `NO-REPLY …`: acknowledged, but no answer by the deadline: bring a plan to the person as it stands, and ask the
+  person's review of a finished change; say that Reviewer's answer has not arrived. Work a later answer in
+  when it comes.
 - `ERROR …` or `MAILBOX-ERROR …`: the wait could not go on; tell the person the line, and do not start it again until
   its cause is gone.
 

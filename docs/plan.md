@@ -1615,3 +1615,24 @@ the costly mistakes earliest, and a repository that finds the runs too many says
   `reviewer.md` and `protocol.md` render the same with and without the fallback, and the guide without it names none.
   The test data regenerated with the built tool's `init`.
 - Checked: 467 tests on net8.0 and net10.0; the local Sonar check; `tools/pack.ps1` in full.
+
+### 26.8 The fallback reviewer's code review (2026-12-14)
+
+The reviewer was out until 23:50Z (the maintainer's word), so the code review of `1e107b7` went to the fallback
+reviewer (a Fable subagent). Verdict: it can go with one fix, which needs no second look. Taken, all of it:
+
+- **Required:** after the fallback reviewer's answer with required points, the guide did not say who gets the
+  follow-up once the gate opens, nor how one handed on after `NO-RECEIPT` counts. Now: a follow-up goes to whoever the
+  gate gives at the time; to the reviewer it says that the answer it follows was given outside the mailbox, and quotes
+  that answer's points; one handed on is the same follow-up, and counts once. Pinned.
+- **Suggested:** more of the fallback reviewer's half pinned (the maintainer's decision of 26.6 on plans, an answer
+  without a letter number), and three sentences of `reviewer.md` and `protocol.md` (the waived second look, suggestions
+  keep nothing open, a follow-up counts toward `QUIET`); the README's exception keeps its qualifier ("which changes no
+  rule, no instruction and no documented behaviour"); a late answer of the reviewer's on a served occasion starts its
+  follow-up within the same count of two.
+- **Nice to have:** the fallback reviewer gets the commit to read too; "replaces the default for it"; point 3 says
+  plainly that a follow-up without an answer ends with the person; `NO-REPLY` without a fallback, and a fallback that
+  cannot start, bring a plan to the person as it stands (an agent could read "go on with it" as "start coding").
+- **Checked:** 467 tests on `net8.0` and `net10.0`; the test fails against the template before the fix; the test data
+  regenerated with the built tool's `init` (the guide without a fallback changed in point 3 and `NO-REPLY`), and it
+  still names no fallback.

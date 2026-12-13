@@ -6,8 +6,8 @@ The protocol is in [protocol.md](protocol.md). This file says when to ask and ho
 
 ## When to ask
 
-The repository's own rules say when to ask {{reviewer.name}}; a rule of theirs on an occasion replaces that default,
-and the others stay. The defaults:
+The repository's own rules say when to ask {{reviewer.name}}; a rule of theirs on an occasion replaces the default
+for it, and the others stay. The defaults:
 
 1. **A plan**, when it is ready, before the coding starts: a plan you would put before the person goes to
    {{reviewer.name}} first. If your CLI's mode forbids writing now (a read-only plan mode), show the plan to the person
@@ -16,11 +16,11 @@ and the others stay. The defaults:
    before you bring it to the person.
 3. **A follow-up**, when an answer has required points: fix each, or say why you do not take it, then ask in a new
    letter (below) whether {{reviewer.name}} takes them as closed. Bring the plan or the change to the person when it
-   does, or when no answer comes: then as `NO-RECEIPT` and `NO-REPLY` say below. At most two follow-ups for a plan or
-   a change, whoever answers them; the required points still open after the second, and a point you did not take that
-   is still held open, go to the person, with both views. No follow-up is needed when the answer's verdict says the
-   fixes need no second look. A point under "Found late" is fixed or goes to the person by name; it starts no
-   follow-up of its own.
+   does. When the follow-up gets no answer, act as `NO-RECEIPT` and `NO-REPLY` say below, then bring the plan or the
+   change to the person with what you know. At most two follow-ups for a plan or a change, whoever answers them; the
+   required points still open after the second, and a point you did not take that is still held open, go to the person,
+   with both views. No follow-up is needed when the answer's verdict says the fixes need no second look. A point under
+   "Found late" is fixed or goes to the person by name; it starts no follow-up of its own.
 
 Beyond these, you may ask at any time, on any topic; write only when you expect an answer, and say so in the letter.
 Every occasion passes the gate (below): with it closed, no letter is written, and the occasion is handled as the gate
@@ -148,9 +148,9 @@ It ends with one of these; act on it:
 {{^fallbackReviewer}}
 - `NO-RECEIPT …`: no receipt within {{receiptWindow}}: {{reviewer.name}} is not there; go on with your own judgment,
   and say so to the person;
-- `NO-REPLY …`: acknowledged, but no answer by the deadline: for a plan, go on with it as it stands; for a finished
-  change, ask the person's review, and say that {{reviewer.name}}'s has not arrived. Work a later answer in when it
-  comes.
+- `NO-REPLY …`: acknowledged, but no answer by the deadline: bring a plan to the person as it stands, and ask the
+  person's review of a finished change; say that {{reviewer.name}}'s answer has not arrived. Work a later answer in
+  when it comes.
 {{/fallbackReviewer}}
 {{#fallbackReviewer}}
 - `NO-RECEIPT …`: no receipt within {{receiptWindow}}: {{reviewer.name}} is not there; give the same letter to the
@@ -175,22 +175,26 @@ The fallback reviewer is {{fallbackReviewer}}.
 With the gate closed, after `NO-RECEIPT` or `NO-REPLY`, and for every request while `status` says `QUIET`, ask it
 instead of going on alone:
 
-- Give it the same letter: the branch, the worktree's absolute path, the base commit, the plan or the diff command,
-  the checks you ran, and your questions. It sees neither your conversation nor a file you do not name: name the
-  repository's instruction files and the files the task needs, and `AI/Forge.AI.InterCom/reviewer.md` for the shape
-  of its answer (the verdict; required, suggested, nice to have; the answers to your questions). It only reads the
-  worktree. The letter asks {{reviewer.name}} to answer in the mailbox: tell the fallback reviewer to answer you
+- Give it the same letter: the branch, the worktree's absolute path, the base commit and the commit to read, the plan or
+  the diff command, the checks you ran, and your questions. It sees neither your conversation nor a file you do not
+  name: name the repository's instruction files and the files the task needs, and `AI/Forge.AI.InterCom/reviewer.md` for
+  the shape of its answer (the verdict; required, suggested, nice to have; the answers to your questions). It only reads
+  the worktree. The letter asks {{reviewer.name}} to answer in the mailbox: tell the fallback reviewer to answer you
   directly instead, in its reply to your call.
 - Only a reviewer your environment offers and allows: if it cannot be started, say so to the person, and go on as
-  without one (for a plan, with it as it stands; for a finished change, ask the person's review).
+  without one (bring a plan to the person as it stands; for a finished change, ask the person's review).
 - Its answer does not go into the mailbox: there, every answer is {{reviewer.name}}'s, and the request stays open,
   counting toward `QUIET`. Weigh it as you would {{reviewer.name}}'s (below), and tell the person that the answer was
   the fallback reviewer's. Neither opinion stands in for the person's approval.
 - If {{reviewer.name}}'s answer comes later (a `NEW` line, with or without a `LATE-RECEIPT` before it), work it in
-  too, weighed with the fallback's, and tell the person if it changes what you decided.
+  too, weighed with the fallback's, and tell the person if it changes what you decided. Its required points start a
+  follow-up within the same count of two.
 - The occasions and the follow-ups (above) are the same: a plan or a change goes to the fallback reviewer too while
   the gate is closed. An occasion it served is served: it does not go to {{reviewer.name}} again when the gate opens,
   unless the person asks. Its answer has no letter number, so a follow-up to it quotes the points it follows.
+- A follow-up goes to whoever the gate gives at the time: to {{reviewer.name}} when it is open, saying that the answer
+  it follows was given outside the mailbox, and quoting that answer's points; to the fallback reviewer when it is
+  closed. A follow-up handed on after `NO-RECEIPT` or `NO-REPLY` is the same follow-up, and counts once.
 {{/fallbackReviewer}}
 
 ## Watching
