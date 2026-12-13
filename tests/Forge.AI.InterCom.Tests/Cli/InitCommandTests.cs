@@ -1241,6 +1241,22 @@ public sealed class InitCommandTests : IDisposable
         FallbackInSettings()!.GetValue<string>().ShouldBe(GeneratedFiles.ClaudeCodeFallbackReviewer);
     }
 
+    [Theory]
+    [InlineData("none", "")]
+    [InlineData(" a helper agent\t", "a helper agent")]
+    public async Task Update_WithTheKeyMissing_AndTheOption_ShouldWriteTheOptionsValue(string option, string written)
+    {
+        // The README's command for a repository set up before 0.1.2 (the reviewer, letter 51).
+        await InitializedAsync("--fallback-reviewer", "none");
+        SetFallbackReviewer(null);
+
+        var (code, lines) = await Init("--update", "--fallback-reviewer", option);
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines.ShouldContain(SettingsLine("completed: fallbackReviewer"));
+        FallbackInSettings()!.GetValue<string>().ShouldBe(written);
+    }
+
     [Fact]
     public async Task Update_OnARecordWithoutTheClaudeCodeKit_ShouldFollowTheKitItResolves()
     {

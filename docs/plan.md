@@ -1186,7 +1186,8 @@ second reading. The question came up while a new repository was being prepared.
   (18.5); when `fallbackReviewer` is the missing key, the message gives its line as JSON (`"fallbackReviewer": "a Fable
   subagent, … model \"fable\""`), ready to copy, and the file is left byte for byte.
 - **Switching it off** (the reviewer, letter 48), in the release notes and the README, as two cases: where the key is
-  missing (a first `init`, or a repository not updated yet), `init --update --fallback-reviewer none` writes `""`;
+  missing, `--fallback-reviewer none` writes `""`, with `init` at the first setup and with `init --update` in a
+  repository set up earlier (plain `init` there, and `--update` without a record, are wrong calls; letter 51);
   where a value is set already (Fable or another), set the key to `""` in the file, then run `init --update`. Deleting
   the key turns the default back on at the next update with the `claude-code` kit. A guide changed by hand (`KEPT`)
   keeps its old text until it is deleted or changed by hand too.
@@ -1265,3 +1266,14 @@ is a part of the default text would stop the pack, so one test pins the default 
 - Checked: 415 tests on net8.0 and net10.0 (18 new, four changed to the new default); four mutants caught (the kit
   ignored by the merge, no conflict on a different option, a `null` taken as set, the option compared without the
   file's normalisation); `tools/pack.ps1 -Suffix local.1` passed on both targets with the new check.
+
+### 23.9 The reviewer's review of the code (letters 49–51)
+
+Verdict: the code can go on, with one required point, taken: the README's commands follow the repository's state.
+At the first setup the option goes with `init`, in a repository set up earlier (the key absent or `null`) with
+`init --update`; plain `init` on a record and `--update` without one are wrong calls, so one line for both cases
+misled. Either command takes `none` or the reviewer's text. The release notes say "absent or null" instead of "names
+none", since an explicit empty value stays. A new theory pins the second command (`--update` with the option on a
+record without the key writes `""` or the trimmed text). Her answers: the kit is resolved once, closed; the comment
+error naming the nested keys in its first part is enough, the JSON line helps for the top-level key's quotes; no
+other release blocker.

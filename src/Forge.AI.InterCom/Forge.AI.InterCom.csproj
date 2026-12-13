@@ -20,7 +20,7 @@
 		<PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
 		<PackageIcon>logo.png</PackageIcon>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
-		<PackageReleaseNotes>A fallback reviewer by default: with the claude-code kit, init writes "a Fable subagent, started with Claude Code's Agent tool and model &quot;fable&quot;" into forge-intercom.json when the file names none, and init --update completes it in a repository set up earlier. --fallback-reviewer sets another one, or none (an empty value, which stays). A value the file has is changed in the file.</PackageReleaseNotes>
+		<PackageReleaseNotes>A fallback reviewer by default: with the claude-code kit, init writes "a Fable subagent, started with Claude Code's Agent tool and model &quot;fable&quot;" into forge-intercom.json when the key is absent or null, and init --update completes it in a repository set up earlier. --fallback-reviewer sets another one, or none (an empty value, which stays): init --fallback-reviewer at the first setup, init --update --fallback-reviewer in a repository set up earlier. A value the file has is changed in the file.</PackageReleaseNotes>
 		<PackageProjectUrl>https://github.com/JZO001/Forge.AI.InterCom</PackageProjectUrl>
 		<RepositoryUrl>https://github.com/JZO001/Forge.AI.InterCom</RepositoryUrl>
 		<RepositoryType>git</RepositoryType>

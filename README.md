@@ -280,8 +280,8 @@ after `NO-RECEIPT`, and tells the person that the reviewer was not asked.
 ### If the reviewer does not answer
 
 With `fallbackReviewer` set in `forge-intercom.json`, the requester's guide (`requester.md`) names a fallback
-reviewer. With the `claude-code` kit, `init` sets it when the file names none: `a Fable subagent, started with Claude
-Code's Agent tool and model "fable"`, so a code review still happens when the reviewer is not there. With it set, with the gate closed (above), after `NO-RECEIPT` or `NO-REPLY`, and for every request while `status` says
+reviewer. With the `claude-code` kit, `init` sets it when the key is absent or `null`: `a Fable subagent, started
+with Claude Code's Agent tool and model "fable"`, so a code review still happens when the reviewer is not there. With it set, with the gate closed (above), after `NO-RECEIPT` or `NO-REPLY`, and for every request while `status` says
 `QUIET`, the requester gives the same letter to it and goes on with its answer, instead of going on alone. The rule is the requester's alone: the
 reviewer's guides and the protocol do not change, and the fallback's answer does not go into the mailbox, where every
 answer is the reviewer's (the request stays expired, and counts toward `QUIET`). The requester reads the unread
@@ -293,11 +293,13 @@ requester acts on its guide. After changing the key, `init --update` renders `re
 `requester.md` changed by hand is `KEPT` with its old text until it is deleted.
 
 **Another fallback reviewer, or none:**
-- where the key is missing (a first `init`, or a repository set up before 0.1.2 and not updated yet):
-  `init --fallback-reviewer "<who and how>"`, or `init --update --fallback-reviewer none` for none, which writes
-  `"fallbackReviewer": ""`;
-- where a value is set already: change it in `forge-intercom.json` (`""` for none), then run `init --update`. The
-  option does not change a value the file has: the file decides.
+- first setup: `init --fallback-reviewer none`;
+- already initialized, the key absent or `null` (set up before 0.1.2 and not updated yet):
+  `init --update --fallback-reviewer none`;
+- in either command, replace `none` with `"<who and how>"` to set another reviewer; `none` writes
+  `"fallbackReviewer": ""`, which later updates keep;
+- where the file has a value already (Fable or another): change it in `forge-intercom.json` (`""` for none), then run
+  `init --update`. The option does not change a value the file has: the file decides.
 
 Deleting the key does not switch it off: the next `init --update` with the `claude-code` kit writes the default again.
 `init --update` in a repository set up before 0.1.2 completes the missing key the same way (`SETTINGS … completed:
