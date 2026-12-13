@@ -165,8 +165,9 @@ A `forge-intercom.json` at the solution's root; every value has a default in cod
 | `settleSeconds` | 3 | only for an unmarked file put into the folder by hand: a file that has not changed for this long counts as finished; the tool's letter appears all at once, with the rename |
 | `replaceSeconds` | 10 | `--replace` waits this long for the old watcher to exit |
 | `stuckSeconds` | 30 | after this long the mailbox counts as stuck: the publish lock has been taken for this long, or a letter has been unreadable for this long (added in slice 1) |
+| `fallbackReviewer` | empty: none | whom the requester asks when the reviewer does not answer, as the requester's guide names it; read from the file alone, rendered into `requester.md` only (added in slice 4b, chapter 20) |
 
-Environment variables (`FORGE_INTERCOM_*`) override each of them; the tests and a side that runs in a sandbox use this.
+Environment variables (`FORGE_INTERCOM_*`) override each of them that the commands read at run time; the tests and a side that runs in a sandbox use this. `fallbackReviewer` only shapes a generated guide, and `init` never renders from the environment, so it has none (chapter 20.3).
 
 Every time is a finite number of at most 7 days (`watch --minutes` too); `pollMilliseconds` is a whole number; `replaceSeconds` is at least two polls (`pollMilliseconds`) long, because the running watcher looks at the stop request once per poll. A value out of range is a wrong call (code 1); `NaN` and a number that is too large used to escape as an exception, with a stack trace (the Fable review, 2026-12-12). An unknown key is a wrong call too: otherwise a misspelt key would leave the setting at its default without a word. The mailbox's name may not contain an invalid character, may not start or end with a space, and may not end with a dot: Windows cuts these off, so two spellings would name the same folder. The tool also expands environment variables in `FORGE_INTERCOM_MAILBOX` (the second Fable review, 2026-12-12).
 
@@ -877,7 +878,7 @@ Her suggestions, taken: the package appears in the feed by a rename without over
 
 ## 20. Slice 4b: the requester's fallback reviewer (plan, 2026-12-13)
 
-*Status: plan, reviewed (letters 125–127, 20.9). Zoltán decided the rule on 2026-12-13 for the code-review repository (its D-129) and asked for it in the package too ("ki tudjuk bővíteni a szabályrendszert, ami a csomagba is belekerül" ("can we extend the rules so that they go into the package too")), before slice 5's switch-over.*
+*Status: built (20.10), in the reviewer's code review; the plan reviewed (letters 125–127, 20.9). Zoltán decided the rule on 2026-12-13 for the code-review repository (its D-129) and asked for it in the package too ("ki tudjuk bővíteni a szabályrendszert, ami a csomagba is belekerül" ("can we extend the rules so that they go into the package too")), before slice 5's switch-over.*
 
 ### 20.1 The rule
 
@@ -948,3 +949,15 @@ Chapter 12 gets slice 4b between 4 and 5. Slice 5's switch-over sets `fallbackRe
 ### 20.9 The reviewer's review of the plan (letters 125–127)
 
 Verdict: 4b can be built. Her two required points, taken into 20.1: the unread letters first (before a `QUIET` sends a request to the fallback; a late answer may come as `NEW` alone), and only a fallback the environment offers and allows, read-only, with the earlier branch when it cannot be started, and never in place of the person's approval. Her answers: sections in the template, with a flat, strict grammar whose validator also catches an orphan close, a close of another name and a wrong placeholder in the branch left out; the value put in once; whitespace only as empty, and the output without the fallback byte for byte as before (20.4, 20.6); the key only in the file, with her wording for the convention (20.3); no new output line, the README saying that `init --update` is needed after setting it, and what a `KEPT` guide means (20.5); the fallback's answer outside the mailbox (20.1). Her suggestion, taken: `init --update` with the key set and then removed, the other side's files byte-identical in both steps, and a Unicode line separator among the wrong values (20.6).
+
+### 20.10 What was built
+
+`820ef42`: the setting (`Settings.FallbackReviewer`), the sections in the renderer, the requester's template, and the tests; then the README (the settings row, "If the reviewer does not answer", "What it does not do"), `AGENTS.md` (the settings convention in the reviewer's wording) and chapter 7.
+
+Choices made while building it:
+
+- **The value's sentence stands on a line of its own** in the template (`The fallback reviewer is {{fallbackReviewer}}.`), so a long value does not stretch a wrapped paragraph.
+- **The test data** is the `requester.md` that `init` wrote at `fd603ba` with the default names, compared after normalising line ends (a checkout with `core.autocrlf` turns it to CRLF).
+- **Two mutants first passed** (nesting allowed, inline tags allowed): the broken templates of the test failed for another reason (a close without an open, or the other half of the inline check). Two cases were added: a section inside one of the same key, and an inline open alone on its line; both mutants are caught now.
+
+**Verified:** 365 tests on `net8.0` and `net10.0`, two runs after a clean build; nine mutants caught (the fallback rendered into the reviewer's guide, the key read from the environment, no trimming, separators allowed, inline tags allowed, the dropped branch's placeholders unchecked, nesting allowed, a word changed in the branch without the fallback, tag lines kept); the pack script passes as a local build.

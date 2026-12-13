@@ -99,8 +99,9 @@ one matches, read it.
 
 ## Conventions
 
-- **Settings:** every tunable value is a key in `forge-intercom.json` with a default in code and a `FORGE_INTERCOM_*`
-  environment override, listed in the README's table and in the plan's chapter 7.
+- **Settings:** every tunable value is a key in `forge-intercom.json` with a default in code, listed in the README's
+  table and in the plan's chapter 7. Settings used by the live mailbox commands have a `FORGE_INTERCOM_*` override.
+  Settings used only to generate guides (`fallbackReviewer`) are read from the repository settings file (plan, 20.3).
 - **Dependencies:** none at run time; the command line is read by hand. Propose a new package before adding it.
 - **Targets:** `net8.0` and `net10.0` with `RollForward=Major`, `LangVersion` 12, warnings as errors, `AnalysisLevel`
   `latest-recommended`. Lines are at most 120 characters.

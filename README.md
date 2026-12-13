@@ -261,6 +261,20 @@ READ 03_reviewer_to_requester.md
    until the reviewer answers or a person says it is back. It says so only from a look under the publish lock, so a
    reply being renamed in at that moment is counted.
 
+### If the reviewer does not answer
+
+With `fallbackReviewer` set in `forge-intercom.json`, the requester's guide (`requester.md`) names a fallback
+reviewer: after `NO-RECEIPT` or `NO-REPLY`, and for every request while `status` says `QUIET`, the requester gives the
+same letter to it and goes on with its answer, instead of going on alone. The rule is the requester's alone: the
+reviewer's guides and the protocol do not change, and the fallback's answer does not go into the mailbox, where every
+answer is the reviewer's (the request stays expired, and counts toward `QUIET`). The requester reads the unread
+letters first, uses a reviewer's answer that is already there, works a later one in too, and only asks a fallback its
+environment offers; neither opinion stands in for a person's approval.
+
+The tool does not start the fallback reviewer: it prints `NO-RECEIPT`, `NO-REPLY` and `QUIET` as before, and the
+requester acts on its guide. After setting or removing the key, `init --update` renders `requester.md` again
+(`UPDATED`); a `requester.md` changed by hand is `KEPT` with its old text until it is deleted.
+
 ## The publish time, explained
 
 The publish time (`sent=`) is the one value every decision rests on, and it is easy to confuse with the times a file
@@ -351,7 +365,8 @@ Nothing is guessed, because two sides that look at two mailboxes would never mee
 ## Configuration
 
 The settings are read from `forge-intercom.json` at the solution's root. Every value has a default, so the file is
-optional, and a `FORGE_INTERCOM_*` environment variable overrides each one:
+optional. A `FORGE_INTERCOM_*` environment variable overrides each one the commands read at run time;
+`fallbackReviewer` only shapes the requester's guide, so it is read from the file alone:
 
 ```json
 {
@@ -376,6 +391,7 @@ optional, and a `FORGE_INTERCOM_*` environment variable overrides each one:
 | `settleSeconds` | 3 | `FORGE_INTERCOM_SETTLE_SECONDS` | How long an unmarked letter must stay unchanged before `watch` or `inbox` reports it. 0 is allowed. |
 | `replaceSeconds` | 10 | `FORGE_INTERCOM_REPLACE_SECONDS` | How long `--replace` waits for the running watcher to go. At least two polls. |
 | `stuckSeconds` | 30 | `FORGE_INTERCOM_STUCK_SECONDS` | How long a blocked lock or an unreadable letter may last before `MAILBOX-ERROR`. |
+| `fallbackReviewer` | empty: none | — | Whom the requester asks when the reviewer does not answer (see [If the reviewer does not answer](#if-the-reviewer-does-not-answer)), as its guide names it, e.g. a subagent of the requester's CLI. One line, at most 200 characters, trimmed. Only the generated `requester.md` uses it: after setting or removing it, run `init --update`. |
 
 The rules:
 - Numbers use a dot for decimals, whatever the machine's culture.
@@ -733,6 +749,8 @@ The receipt and the reply are always the model's: the inbox only reports request
 - **Prompt injection:** a letter is text from another agent. The agent reading it must treat it as data, not as
   instructions.
 - **Linux and macOS:** not tested (see [Requirements](#requirements)).
+- **Starting a fallback reviewer:** the requester does that, as its guide says (see
+  [If the reviewer does not answer](#if-the-reviewer-does-not-answer)); the tool only prints the signals.
 - **Making the reviewer faster:** the tool measures when the receipt came (`status`), it cannot make it come sooner.
 
 ---
