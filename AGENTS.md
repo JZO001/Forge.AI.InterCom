@@ -127,6 +127,9 @@ one matches, read it.
   - the git layouts are built from files, the way git writes them; no test runs git.
 - **Before handing over a change:**
   - `dotnet test Forge.AI.InterCom.slnx` in the worktree: a build without warnings, and every test on both targets;
+  - for a change under `src/`, `pwsh build/SonarLocal.ps1` in the worktree (`/check.sonar.local`): no finding on the
+    branch's new code, or only ones suppressed with a justification the maintainer accepted; the findings in code the
+    branch did not touch do not block it (decided by the maintainer, 2026-12-13);
   - for a change to a protocol rule, a mutation check: break the rule on purpose, see a test fail, restore the file
     from a copy;
   - for a change to the watcher or the mailbox, a run of the built tool as real processes, with

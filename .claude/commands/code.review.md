@@ -26,7 +26,8 @@ Taken over from the maintainer's shared commands on 2026-12-13, with these addit
   (`AGENTS.md`, "Working with the maintainer"). Run `dotnet test Forge.AI.InterCom.slnx` there: the build must be free
   of warnings, and every test must pass on both targets.
 * Check what `AGENTS.md` asks before a change is handed over, for the kind of change reviewed: a mutation check for a
-  protocol rule, a run as real processes for the watcher or the mailbox, `tools/pack.ps1` for the package. Say which
-  of them were run for the review, and which were not.
+  protocol rule, a run as real processes for the watcher or the mailbox, `tools/pack.ps1` for the package, and
+  `build/SonarLocal.ps1` for a change under `src/` - its report is part of the evidence. Say which of them were run
+  for the review, and which were not.
 * Mark each finding must-fix, should-fix or nice-to-have, and start the report with the verdict.
 * The report is English. Do not commit it, nor any change made during the review: that is a separate decision.
