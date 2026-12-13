@@ -12,7 +12,7 @@
     Every step prints one line with a fixed prefix; the first failure prints FAILED and exits with 1.
 
 .PARAMETER Suffix
-    local.<n> for a local build (0.1.0-local.<n>); none for a release, which needs a clean working tree and
+    local.<n> for a local build (<version>-local.<n>); left out for a release, which needs a clean working tree and
     FORGE_INTERCOM_FORBIDDEN_WORDS.
 
 .PARAMETER Output
@@ -358,7 +358,7 @@ try {
     if (-not $Output) { $Output = Join-Path $mainCheckout 'artifacts' }
 
     $release = -not $Suffix
-    if (-not $release -and $Suffix -notmatch '^local\.[1-9][0-9]*$') { Fail "the suffix must be local.<n>: $Suffix" }
+    if (-not $release -and $Suffix -notmatch '^local\.[1-9][0-9]*$') { Fail "the suffix must be local.<n>, or left out for a release: $Suffix" }
     $head = Get-Git @('rev-parse', 'HEAD')
     if ($release -and (Get-Git @('status', '--porcelain', '--untracked-files=all'))) {
         Fail 'a release needs a clean working tree, untracked files included'

@@ -47,6 +47,27 @@ internal static class MailboxLocator
     /// <summary>The root of the worktree (or checkout) a folder is in; null outside git.</summary>
     public static string? WorktreeRoot(string startDirectory) => GitLayout.Find(startDirectory)?.TopLevel;
 
+    /// <summary>
+    /// The checkouts of the repository a folder is in, each once: the worktree's root, then the main checkout when it
+    /// is another folder and known; the folder itself outside git.
+    /// </summary>
+    public static IReadOnlyList<string> CheckoutRoots(string startDirectory)
+    {
+        if (GitLayout.Find(startDirectory) is not { } git)
+        {
+            return [Path.GetFullPath(startDirectory)];
+        }
+
+        var top = Path.TrimEndingDirectorySeparator(Path.GetFullPath(git.TopLevel));
+        if (git.MainCheckout is not { } main)
+        {
+            return [top];
+        }
+
+        main = Path.TrimEndingDirectorySeparator(Path.GetFullPath(main));
+        return string.Equals(top, main, StringComparison.OrdinalIgnoreCase) ? [top] : [top, main];
+    }
+
     /// <summary>Resolves the mailbox's path.</summary>
     public static MailboxLocation Resolve(ToolContext context, string? settingsFile, Settings settings)
     {

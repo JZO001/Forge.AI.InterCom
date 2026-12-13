@@ -34,7 +34,7 @@ tool makes the exchange reliable:
   best;
 - the times and numbers are the same whatever the machine's culture, and the output is UTF-8.
 
-> **Status: 0.1.2.** Both sides work and are tested: the requester's `send`, `wait`, `watch`,
+> **Status: 0.1.3.** Both sides work and are tested: the requester's `send`, `wait`, `watch`,
 > `status`, `read` and `next`, the reviewer's `respond`, `inbox` and `pending`, and `init`, which sets a repository
 > up. What comes next: see [Roadmap](#roadmap).
 
@@ -126,8 +126,8 @@ Forge.AI.InterCom is designed for developers who want to:
 ## Installation
 
 As a **local tool** of a repository (recommended: the version is pinned in the repository's tool manifest,
-`dotnet-tools.json`, which the .NET 11 SDK writes at the root and older SDKs under `.config/`, and `dotnet tool
-restore` brings it into every clone and worktree):
+`dotnet-tools.json` at the repository's root or under `.config/`, and `dotnet tool restore` brings it into every clone
+and worktree):
 
 ```bash
 dotnet new tool-manifest              # once per repository
@@ -150,6 +150,16 @@ sides and the CLI kits, and prints the line each CLI's instruction file needs (s
 
 **Upgrading:** `dotnet tool update Forge.AI.InterCom`, then `dotnet forge-intercom init --update`, which renews the
 generated files and keeps, and names, any you changed by hand.
+
+**If `dotnet forge-intercom` is not found** after a successful `dotnet tool restore`, `dotnet tool list --local` shows
+the tools the folder resolves, each with its manifest. In one folder `dotnet` reads `.config/dotnet-tools.json` before
+`dotnet-tools.json`, and `"isRoot": true` ends its search there: a `.config` manifest with `"isRoot": true` that does
+not list `forge.ai.intercom` hides the root manifest's entry, which can explain the error. Such a file may be a
+person's own, ignored by git, and so only in one checkout. Either list the tool in the active manifest, which keeps its
+search boundary (`dotnet tool install Forge.AI.InterCom --tool-manifest .config/dotnet-tools.json`), or set
+`"isRoot": false` there, after which `dotnet` reads the root manifest too, and the folders above it while no manifest
+it reads says `"isRoot": true`. From another checkout of the repository (a worktree), `status` and `init` name the case
+with a `MANIFEST-HIDDEN` line; in the checkout itself the tool does not start.
 
 **From a folder:** a build of your own, or a version that is not on nuget.org, installs from the folder that holds its
 package, and restores from it in a new clone or worktree:
@@ -612,13 +622,13 @@ rest of the line is for people.
 | `send` | `SENT <letter> sent=<time>`; with `--wait`, then the lines of `wait` |
 | `wait` | `WAITING <request>`, then `RECEIPT <letter> sent=<time>` (with `(late)` after the window), `PROGRESS <letter> until <time>`, `ALSO <letter>` for another letter of the reviewer meanwhile, and one closing line: `REPLY <letter>`, `NO-RECEIPT …` or `NO-REPLY …` |
 | `watch` | `MAILBOX <path> (<rule>)`, `WATCHING <path> until <time> as <id>, instance <id>`, then `NEW <letter>[: <title>]`, `LATE-RECEIPT <receipt> for <request> deadline=<time>`, `UNREADABLE <letter>: …`, and one closing line: `TIMEOUT …`, `REPLACED …`, or at the start `RUNNING pid=… instance=… since=…` or `BUSY …` |
-| `status` | `MAILBOX …`, `WATCH none`, `WATCH running pid=…` or `WATCH running instance=unknown`, `INBOX` in the same three forms, `UNREAD <letter>[ (unmarked: it closes no request)][: <title>]`, `OPEN <request> <stage>[ late-receipt] deadline=<time>[ expired][ unreadable=<letter>]` where the stage is `awaiting-receipt`, `no-receipt`, `acknowledged` or `extended progress=<N>`, and `QUIET …` |
+| `status` | `MAILBOX …`, `WATCH none`, `WATCH running pid=…` or `WATCH running instance=unknown`, `INBOX` in the same three forms, `MANIFEST-HIDDEN <path>: …` for a tool manifest that hides this tool's entry (see [Installation](#installation)), `UNREAD <letter>[ (unmarked: it closes no request)][: <title>]`, `OPEN <request> <stage>[ late-receipt] deadline=<time>[ expired][ unreadable=<letter>]` where the stage is `awaiting-receipt`, `no-receipt`, `acknowledged` or `extended progress=<N>`, and `QUIET …` |
 | `read` | `READ <letter>...` |
 | `next` | `NEXT <letter>` |
 | `respond` | `SENT <letter> sent=<time>[ (late)]` and, after a receipt, an `OPEN …` line; `ALREADY <receipt>`, `CLOSED <reply>`, `PROGRESS-TEXT <request>`, `RENEWED <request> progress-left=<n>`, `OVERDUE <request> deadline=<time>` |
 | `inbox` | `MAILBOX …`, `WATCHING <path> until <time or stopped> as <id>, instance <id>`, then `REQUEST <request> <stage>[ deadline=<time>] path=<path>`, `PROGRESS <letter> for <request> until <time>`, `PROGRESS-SKIPPED <request> due=<time>: <reason>`, `OVERDUE <request> deadline=<time>`, `NEW <letter> path=<path>`, `UNREADABLE <letter>: …`, and the slot's `RUNNING`, `BUSY`, `REPLACED`, `TIMEOUT` |
 | `pending` | `MAILBOX …`, `INBOX none`, `INBOX running pid=…` or `INBOX running instance=unknown`, `OPEN <request> …` (see [`pending`](#pending)), `PENDING <n>` |
-| `init` | `MAILBOX …`, `SETTINGS <path> written\|completed: <keys>\|unchanged`, per file `WROTE`, `UPDATED`, `UNCHANGED`, `KEPT <path>: <why>` or `REMOVED <path>`, the same for the mailbox's `README.md` with its full path, `ADD-LINE <file>: <line>` or `LINE-PRESENT <file>`, and `INIT done: …`; before any write, `CONFLICT <path>: …` and an `ERROR`; `BUSY` when another `init` holds the repository for 30 s; after some changes, `ERROR init stopped after <n> of <m> changes: … Run init --update to finish it.` (or `… after its changes, before its final record: …`); `ERROR init set the repository up, but not the mailbox's README.md: …` when only the mailbox failed |
+| `init` | `MAILBOX …`, `SETTINGS <path> written\|completed: <keys>\|unchanged`, per file `WROTE`, `UPDATED`, `UNCHANGED`, `KEPT <path>: <why>` or `REMOVED <path>`, the same for the mailbox's `README.md` with its full path, `ADD-LINE <file>: <line>` or `LINE-PRESENT <file>`, `MANIFEST-HIDDEN <path>: …` as for `status`, and `INIT done: …`; before any write, `CONFLICT <path>: …` and an `ERROR`; `BUSY` when another `init` holds the repository for 30 s; after some changes, `ERROR init stopped after <n> of <m> changes: … Run init --update to finish it.` (or `… after its changes, before its final record: …`); `ERROR init set the repository up, but not the mailbox's README.md: …` when only the mailbox failed |
 | any | `ERROR …` (a wrong call, or an unexpected fault), `MAILBOX-ERROR …` (the mailbox cannot be used), `STOPPED` (cancelled) |
 
 Examples of the closing and warning lines:

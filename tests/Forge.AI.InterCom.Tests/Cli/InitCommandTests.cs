@@ -1114,6 +1114,26 @@ public sealed class InitCommandTests : IDisposable
 
     private string SettingsLine(string how) => $"SETTINGS {Path.Combine(_repo, "forge-intercom.json")} {how}";
 
+    /// <summary>
+    /// A tool manifest that hides this tool's entry in the repository gets its line right before the closing one, and
+    /// the run stays a success (plan, chapter 24).
+    /// </summary>
+    [Fact]
+    public async Task Init_WhenAConfigManifestHidesTheToolsEntry_ShouldSayItBeforeTheClosingLine()
+    {
+        Directory.CreateDirectory(RepoPath(".config"));
+        File.WriteAllText(RepoPath(".config/dotnet-tools.json"), """{ "version": 1, "isRoot": true, "tools": {} }""");
+        File.WriteAllText(
+            RepoPath("dotnet-tools.json"), """{ "isRoot": true, "tools": { "forge.ai.intercom": {} } }""");
+
+        var (code, lines) = await Init();
+
+        code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
+        lines[^2].ShouldStartWith($"MANIFEST-HIDDEN {RepoPath(".config/dotnet-tools.json")}: ");
+        lines[^1].ShouldStartWith("INIT done: ");
+        Starting(lines, "MANIFEST-HIDDEN ").Length.ShouldBe(1);
+    }
+
     [Fact]
     public async Task FirstInit_WithTheClaudeCodeKit_ShouldWriteTheFableSubagentAsTheFallbackReviewer()
     {

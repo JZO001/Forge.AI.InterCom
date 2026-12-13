@@ -348,6 +348,12 @@ internal static class RequesterCommands
         // "running" opens nothing, since an inbox can outlive its CLI's turn; the guide's gate decides.
         session.Line($"INBOX {WatcherSlot.Probe(session.Mailbox.ParticipantFolder(session.Other.Id)).Describe()}");
 
+        // A tool manifest that hides this tool's entry in a checkout of the repository (plan, chapter 24).
+        foreach (var hidden in ToolManifests.HiddenLines(session.Context.StartDirectory))
+        {
+            session.Line(hidden);
+        }
+
         var letters = session.Mailbox.ReadLetters();
         var read = await session.Mailbox.ReadMarksAsync(session.Me.Id, cancellationToken).ConfigureAwait(false);
         foreach (var letter in letters.Where(letter => session.IsReadable(letter) && !read.Contains(letter.FileName)))

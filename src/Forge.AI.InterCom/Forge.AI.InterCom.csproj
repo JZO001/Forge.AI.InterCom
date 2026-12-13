@@ -13,14 +13,14 @@
 		<ToolCommandName>forge-intercom</ToolCommandName>
 		<PackageId>Forge.AI.InterCom</PackageId>
 		<!-- A release is VersionPrefix alone; a local build adds VersionSuffix local.<n> (plan, chapter 19.3). -->
-		<VersionPrefix>0.1.2</VersionPrefix>
+		<VersionPrefix>0.1.3</VersionPrefix>
 		<Title>Forge.AI.InterCom: letters between two AI agents in a shared mailbox.</Title>
 		<Description>A .NET tool for a requester and a reviewer AI agent that exchange letters in a shared local mailbox: the requester sends a plan or a finished change, the reviewer acknowledges it, reports progress and answers, and every deadline is decided by the publish time in the letters.</Description>
 		<PackageTags>AI;agents;review;mailbox;Claude Code;Codex</PackageTags>
 		<PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
 		<PackageIcon>logo.png</PackageIcon>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
-		<PackageReleaseNotes>A fallback reviewer by default: with the claude-code kit, init writes "a Fable subagent, started with Claude Code's Agent tool and model &quot;fable&quot;" into forge-intercom.json when the key is absent or null, and init --update completes it in a repository set up earlier. --fallback-reviewer sets another one, or none (an empty value, which stays): init --fallback-reviewer at the first setup, init --update --fallback-reviewer in a repository set up earlier. A value the file has is changed in the file.</PackageReleaseNotes>
+		<PackageReleaseNotes>A warning when a tool manifest hides this tool: status and init write a MANIFEST-HIDDEN line when, in the worktree or the main checkout, a .config/dotnet-tools.json with &quot;isRoot&quot;: true that does not list forge.ai.intercom hides the entry of the dotnet-tools.json beside it; the README says what to do when dotnet forge-intercom is not found after a successful restore. The pack script's help says that a release leaves -Suffix out.</PackageReleaseNotes>
 		<PackageProjectUrl>https://github.com/JZO001/Forge.AI.InterCom</PackageProjectUrl>
 		<RepositoryUrl>https://github.com/JZO001/Forge.AI.InterCom</RepositoryUrl>
 		<RepositoryType>git</RepositoryType>

@@ -236,6 +236,13 @@ internal static class InitCommand
 
             // 7. The line for each CLI's instruction file.
             InstructionLines(settings, requesterKit, reviewerKit);
+
+            // 8. A tool manifest that hides this tool's entry in a checkout of the repository (plan, chapter 24).
+            foreach (var hidden in ToolManifests.HiddenLines(root))
+            {
+                Line(hidden);
+            }
+
             Line(string.Create(CultureInfo.InvariantCulture,
                 $"INIT done: {_counts.Written} written, {_counts.Updated} updated, {_counts.Unchanged} unchanged, " +
                 $"{_counts.Kept} kept, {_counts.Removed} removed"));

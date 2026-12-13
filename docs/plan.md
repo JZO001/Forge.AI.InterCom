@@ -1289,9 +1289,8 @@ Asked by the maintainer on 2026-12-13 ("fix the two remarks"), after the 0.1.2 r
 - **The pack script's help** says `-Suffix none` for a release, but the script takes a release only without
   `-Suffix` (`$release = -not $Suffix`): `none` fails with "the suffix must be local.<n>". The releases 0.1.1 and 0.1.2
   were packed without the parameter, as `AGENTS.md`'s release steps say.
-- **A manifest that hides the tool.** The .NET 11 SDK writes the tool manifest at the repository's root
-  (`dotnet-tools.json`, 18.3), older SDKs under `.config/`. In each folder the SDK reads `.config/dotnet-tools.json`
-  before `dotnet-tools.json`, and `"isRoot": true` ends the search there. So a `.config` manifest with `"isRoot": true`
+- **A manifest that hides the tool.** A tool manifest is `dotnet-tools.json` at the repository's root or
+  `.config/dotnet-tools.json`. In each folder the SDK reads `.config/dotnet-tools.json` before `dotnet-tools.json`, and `"isRoot": true` ends the search there. So a `.config` manifest with `"isRoot": true`
   that does not list the tool hides the root one that does: `dotnet tool restore` succeeds, and `dotnet forge-intercom`
   is not found. Measured on 2026-12-13: in a consuming repository's main checkout an ignored, personal `.config`
   manifest (another tool, `"isRoot": true`) hid the root one, while its worktree, without the ignored file, ran the
@@ -1306,28 +1305,36 @@ Asked by the maintainer on 2026-12-13 ("fix the two remarks"), after the 0.1.2 r
    - **Where it looks:** the worktree's root and the main checkout (the locator's git layout; once when they are the
      same; the start folder when there is no git). Only these folders: the SDK's walk from a subfolder is not followed.
    - **When:** `<folder>/.config/dotnet-tools.json` has `"isRoot": true` and lists no `forge.ai.intercom` (the id in
-     any case), and `<folder>/dotnet-tools.json` lists it. A manifest read with comments and trailing commas allowed;
-     one that cannot be read or parsed gives no line, as `dotnet` reports it itself.
-   - **The line:** `MANIFEST-HIDDEN <the .config manifest's path>: "isRoot": true hides <the root manifest's path>,
-     which lists forge.ai.intercom, so "dotnet forge-intercom" is not found there; set "isRoot": false in it, or list
-     the tool in it`.
+     any case), and `<folder>/dotnet-tools.json` lists it; both files of one checkout. A manifest is read as strict
+     JSON, with the property names `isRoot` and `tools` in their case, as the SDK reads it: a comment or a trailing
+     comma makes the SDK stop with a JSON error, `ISROOT` is no `isRoot`, and a missing `tools` lists nothing (the
+     reviewer measured each on SDK 11.0.101, letter 60). A manifest that cannot be read or parsed gives no line.
+   - **The line** says what two manifests can show, no more: `MANIFEST-HIDDEN <the .config manifest's path>:
+     "isRoot": true hides the forge.ai.intercom entry of <the root manifest's path>; list the tool in this manifest,
+     or set "isRoot": false`. Whether `dotnet forge-intercom` fails there is not certain: another package may announce
+     a command of that name in the `.config` manifest.
+   - **The look never fails a command:** its own read, access and path errors are swallowed; the git layout is the
+     locator's (`MailboxLocator.CheckoutRoots`), from the folder the command starts in (`--root` included).
    - **Nothing else changes:** the exit code stays 0, no other line moves; `status` writes it after `INBOX`, `init`
      before `INIT done`. A warning, not a wrong call: the file may be a person's own, and only they decide.
    - **Its limit:** in the checkout where the hiding manifest is, the local tool does not start at all, so the line
      helps from another checkout of the repository (a worktree, as in the measured case) or a global install. The
      README says so, and gives the cure for the error itself.
-3. **README:** in "Installation", what to do when `dotnet forge-intercom` is not found after a successful restore;
-   the output table's `init` and `status` rows.
+3. **README:** in "Installation", what to do when `dotnet forge-intercom` is not found after a successful restore:
+   `dotnet tool list --local` shows what the folder resolves; listing the tool in the active manifest keeps its search
+   boundary, `"isRoot": false` lets the SDK read further manifests too; the output table's `init` and `status` rows.
 4. **Version 0.1.3** and its release notes.
 
 ### 24.3 Tests
 
 - **The check** (`ToolManifests`, a pure reader over folders): a hiding manifest gives one line with both paths;
   `"isRoot": false`, a `.config` manifest that lists the tool (another case of the id), a root manifest without the
-  tool, no `.config` manifest, and an unreadable or invalid one give none; comments and trailing commas are read; the
+  tool, no `.config` manifest, an invalid one, one with a comment or a trailing comma, and `ISROOT` give none; the
   main checkout seen from a linked worktree (a `.git` file and `commondir`) gives the main checkout's line; the same
   folder twice gives one line.
-- **The commands:** `status` and `init` write the line with exit code 0, and nothing new without a hiding manifest.
+- **The commands:** `status` and `init` write the line with exit code 0, and nothing new without a hiding manifest;
+  `status` with an explicit mailbox keeps its lines and its exit code when the main checkout's git folder cannot be
+  read (the reviewer, letter 60).
 - **The script:** `pwsh tools/pack.ps1 -Suffix none` stops with the new error before any build; the local pack
   (`-Suffix local.<n>`) passes as before.
 
@@ -1337,3 +1344,31 @@ Asked by the maintainer on 2026-12-13 ("fix the two remarks"), after the 0.1.2 r
 2. Is reading the main checkout's manifests from a worktree right, given that the measured hiding file was ignored by
    git and so only in the main checkout?
 3. A warning line with its own prefix, or an existing form?
+
+### 24.5 The reviewer's review of the plan (letters 57–60)
+
+Verdict: the pack script's help and `MANIFEST-HIDDEN` can go to coding, with two required points, both taken: the
+manifests read as strict JSON with the property names in their case (24.2; she measured a comment, a trailing comma,
+`ISROOT` and a missing `tools` on SDK 11.0.101), and a line that says only that the root manifest's entry is hidden,
+with the README naming `dotnet tool list --local` and the two cures (24.2, 24.3). Her suggestions, taken: the
+locator's git layout reused, from the command's start folder, the look's own errors swallowed, with a test; a normal
+checkout looked at once; no claim about which SDK writes which manifest. Her answers: `init` and `status` are enough
+(`pending` runs every minute, and its starter waits for the `MAILBOX` line); reading the main checkout's manifests from
+a worktree is right, with both files of one checkout paired and both paths in the line; a prefix of its own is right,
+in the output table, with exit code 0.
+
+### 24.6 What was built
+
+- `tools/pack.ps1`: the help says that a release leaves `-Suffix` out; a wrong suffix stops with "the suffix must be
+  local.<n>, or left out for a release: <value>" before any build (`-Suffix none` checked).
+- `MailboxLocator.CheckoutRoots`: the worktree's root, then the main checkout when it is another folder (compared after
+  `Path.GetFullPath`, in any case); the folder itself outside git.
+- `ToolManifests`: `HiddenLines(start)` over the checkout roots, each pair within its checkout, its own errors
+  swallowed; `HiddenLine(folder)` reads both manifests as strict JSON, `isRoot` and `tools` in their case, the
+  package id in any case. `status` writes the lines after `INBOX`, `init` before `INIT done`.
+- README: the installation's manifest sentence without an SDK claim, the paragraph for a tool that is not found after
+  a successful restore, the output table's `status` and `init` rows; the status line and `VersionPrefix` 0.1.3, with
+  its release notes.
+- Checked: 439 tests on net8.0 and net10.0 (22 new); eight mutants caught (lenient JSON, `isRoot` in any case, the id
+  compared in its case, no main checkout, no dedupe, no catch around the look, `isRoot` ignored, the root manifest not
+  required).
