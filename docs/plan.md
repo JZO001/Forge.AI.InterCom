@@ -1960,9 +1960,7 @@ need no second look; points 1 and 2 closed. Taken, all of it, as 27.3 and 27.6 n
   during the wait stops the script before the wake, and runs on. S6: 20 000 lines on each stream do not hang it. S7: a
   failing `pending` starts no Codex (exit code 1). S8: a session without its log gives `WAKE-UNKNOWN no session log`,
   and no session at all a failure. S9: closing the script ends the stub and its child.
-- **Not yet:** the live trial with the real Codex (the isolation, the approval policy in `thread_settings_applied`,
-  whether the processes of Codex's sandbox stay in the job, and a real limit), and the requester's side; both wait
-  for the reviewer and for the next limit.
+- **Not yet, then:** the live trial with the real Codex, done in 27.13; the requester's side waits for its next limit.
 
 ### 27.12 The fallback reviewer's code review (2026-12-14)
 
@@ -1994,3 +1992,34 @@ the structs' sizes (144 and 112 bytes for the extended limits on x64 and x86, 48
 **Checked after the fixes:** 491 tests on `net8.0` and `net10.0`, the fixtures under PowerShell 7 too; the local Sonar
 check; the trial S1–S9 again, all passed (the wake 10.6 s after the reset), and S10: three quick failures, no pause
 after the first (0.5 s), a pause of `-RetryMinutes` after the second (6.4 s for 0.1 minutes), then `STOPPED`.
+
+### 27.13 The live trial with the real Codex (2026-12-13 and 14)
+
+The script of `a6f53eb`, written by the built tool's `init` into a scratch repository (`git init`, one commit), with
+the mailbox under `Mail Box (élő 日本)`, the built tool behind a `dotnet.cmd` shim, and the real Codex CLI 0.177.4 on
+the reviewer's account, whose 5-hour window was used up until 23:48:43Z. One request (`01`, a question: acknowledge,
+and reply in one line) was sent at 23:08:01Z; nobody was at the machine.
+
+- **The refusals:** runs at 23:09:45Z, 23:24:49Z and 23:39:53Z each printed `SESSION`, two `CODEX-ERROR Your
+  workspace is out of credits. …` lines, and `ENDED … exit=1` within 4 seconds. Codex's session log of such a run
+  holds one `token_count` of `limit_id` `premium` (both windows `null`, `rate_limit_reached_type`
+  `workspace_member_credits_depleted`) and the `task_complete` with `usage_limit_exceeded`; no `codex` entry. So each
+  gave `WAKE-UNKNOWN … reached workspace_member_credits_depleted`, 15 minutes on: as 27.3 says, a refusal at the
+  start knows no reset.
+- **The wake:** the run at 23:54:58Z, six minutes after the reset, worked. The agent's messages came to the console
+  (it read `codex.md`, ran `pending` and `inbox`, found the open request without a receipt and past its window); the
+  inbox it started was `WATCHING` at 23:55:19Z; the late receipt (`02`) was stamped at 23:55:36Z and the reply (`03`,
+  "The reply works.") at 23:55:40Z: 42 seconds after the run began. Both in the request's language (English), as the
+  instruction says.
+- **The contract:** `thread_settings_applied` shows `approval_policy` `never` (the value given without TOML's quotes),
+  write access to the repository and to the mailbox with its non-ASCII path, read access elsewhere;
+  `session_meta` says `originator` `codex_exec`, `cli_version` 0.177.4.
+- **The job:** `status` showed `INBOX running pid=… since=23:55:19Z` while the run went on; the script was then
+  closed (its process killed, as a closed window does), and 4 seconds later `status` said `INBOX none`. The inbox
+  that Codex's Windows sandbox started stayed in the job and ended with it, so the take-over checked under the lock
+  (27.3) is not needed.
+- **Seen, for a later step:** the wake came six minutes after the reset, because a refusal at the start knows no
+  reset, and the tries go by 15 minutes. The account's last known reset stands in other sessions' logs (the reviewer's
+  own session had the 5-hour window at 100 % with `resets_at` 23:48:43Z); taking it as a first try time, as the
+  reviewer allowed in letter 03 ("at most a try time"), would have woken it 10 seconds after the reset. It reads other
+  sessions' logs, so it is left for the maintainer to decide.
