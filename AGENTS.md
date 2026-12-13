@@ -102,7 +102,10 @@ one matches, read it.
 - **Settings:** every tunable value is a key in `forge-intercom.json` with a default in code, listed in the README's
   table and in the plan's chapter 7. Settings used by the live mailbox commands have a `FORGE_INTERCOM_*` override.
   Settings used only to generate guides (`fallbackReviewer`) are read from the repository settings file (plan, 20.3).
-- **Dependencies:** none at run time; the command line is read by hand. Propose a new package before adding it.
+- **Dependencies:** none at run time; the command line is read by hand. Propose a new package before adding it. The
+  one exception at build time is `SonarAnalyzer.CSharp` (Sonar Source-Available License v1.0), approved by the
+  maintainer on 2026-12-13 for the local Sonar check alone: only `build/SonarLocal.props` references it, under
+  `-p:SonarLocal=true`, and it reaches no build output and no package.
 - **Targets:** `net8.0` and `net10.0` with `RollForward=Major`, `LangVersion` 12, warnings as errors, `AnalysisLevel`
   `latest-recommended`. Lines are at most 120 characters.
 - **Layout:**
@@ -112,6 +115,8 @@ one matches, read it.
   - `src/Forge.AI.InterCom/Templates`: what `init` renders, embedded in the tool; English, and no name in them, only
     placeholders (invariant 1); `TemplatesTests` guards their placeholders, commands and output prefixes;
   - `tools/pack.ps1`: packs the tool, checks the package and tries it installed, in a scratch folder (plan, 19.5);
+  - `build/SonarLocal.ps1`: the local Sonar check of the branch's new code (`/check.sonar.local`), its props and rules
+    beside it;
   - `tests/Forge.AI.InterCom.Tests`: the same folders.
 - **Tests:**
   - xUnit 2 and Shouldly; test names read as sentences (`Subject_WhenCondition_ShouldOutcome`);
@@ -122,6 +127,9 @@ one matches, read it.
   - the git layouts are built from files, the way git writes them; no test runs git.
 - **Before handing over a change:**
   - `dotnet test Forge.AI.InterCom.slnx` in the worktree: a build without warnings, and every test on both targets;
+  - for a change under `src/`, `pwsh build/SonarLocal.ps1` in the worktree (`/check.sonar.local`): no finding on the
+    branch's new code, or only ones suppressed with a justification the maintainer accepted; the findings in code the
+    branch did not touch do not block it (decided by the maintainer, 2026-12-13);
   - for a change to a protocol rule, a mutation check: break the rule on purpose, see a test fail, restore the file
     from a copy;
   - for a change to the watcher or the mailbox, a run of the built tool as real processes, with

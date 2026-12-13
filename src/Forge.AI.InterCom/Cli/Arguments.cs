@@ -28,20 +28,21 @@ internal sealed class Arguments
         string? command = null;
         var positional = new List<string>();
         var options = new List<(string Name, string? Value)>();
-        for (var index = 0; index < args.Count; index++)
+        var index = 0;
+        while (index < args.Count)
         {
-            var arg = args[index];
+            var arg = args[index++];
             if (arg.StartsWith("--", StringComparison.Ordinal) && arg.Length > 2)
             {
                 var name = arg[2..];
                 if (valued.Contains(name))
                 {
-                    if (index + 1 >= args.Count)
+                    if (index >= args.Count)
                     {
                         throw InterComException.WrongCall($"--{name} needs a value.");
                     }
 
-                    options.Add((name, args[++index]));
+                    options.Add((name, args[index++]));
                 }
                 else
                 {

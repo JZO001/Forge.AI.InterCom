@@ -12,4 +12,12 @@
     <Copyright>Copyright (c) 2026 JZO Tech Ltd</Copyright>
   </PropertyGroup>
 
+  <!--
+    The local Sonar check (build/SonarLocal.ps1): a build run with -p:SonarLocal=true adds the Sonar analyzer and
+    writes what it reports into SARIF logs, in a build folder of its own. Imported here, in the props, because it moves
+    the build's intermediate folder, which must be set before the SDK uses it; and last, because it switches off the
+    warnings as errors set above.
+  -->
+  <Import Project="build\SonarLocal.props" Condition="'$(SonarLocal)' == 'true'" />
+
 </Project>

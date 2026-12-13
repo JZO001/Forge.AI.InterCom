@@ -82,6 +82,7 @@ public sealed partial class TemplatesTests
     [InlineData(1, "1 second")]
     [InlineData(90, "90 seconds")]
     [InlineData(1.5, "1.5 seconds")]
+    [InlineData(1.04, "1 second")]
     public void ADuration_ShouldReadAsPeopleSayIt(double seconds, string expected) =>
         Templates.Duration(seconds).ShouldBe(expected);
 

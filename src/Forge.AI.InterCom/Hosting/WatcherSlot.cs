@@ -42,8 +42,15 @@ internal sealed record SlotLook(bool Held, WatcherInstance? Instance)
 
     /// <summary>What the status lines say after their prefix: <c>none</c>, <c>running pid=… instance=… since=…</c>,
     /// or <c>running instance=unknown</c> for a held lock without a readable instance file.</summary>
-    public string Describe() =>
-        !Held ? "none" : Instance is null ? "running instance=unknown" : $"running {Instance.Describe()}";
+    public string Describe()
+    {
+        if (!Held)
+        {
+            return "none";
+        }
+
+        return Instance is null ? "running instance=unknown" : $"running {Instance.Describe()}";
+    }
 }
 
 /// <summary>The outcome of claiming a role's watcher slot.</summary>
@@ -128,37 +135,8 @@ internal sealed class WatcherSlot : IDisposable
                 return (running is null ? ClaimOutcome.Busy : ClaimOutcome.Running, null, running);
             }
 
-            string? request = null;
-            if (running is not null)
-            {
-                request = Guid.NewGuid().ToString("N");
-                await WriteAtomicallyAsync(StopFile(folder, running.Id, request), string.Create(
-                        CultureInfo.InvariantCulture,
-                        $"target={running.Id} request={request} sent={time.GetUtcNow().UtcDateTime:O}"), stuck,
-                    cancellationToken).ConfigureAwait(false);
-            }
-
-            try
-            {
-                held = await FileLock.AcquireAsync(lockPath, replaceWait, time, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            finally
-            {
-                // Taken back whatever happens, a cancellation too: a request left behind would stop the running
-                // watcher with nobody to take its place.
-                if (request is not null)
-                {
-                    TryDelete(StopFile(folder, running!.Id, request));
-                }
-            }
-
-            if (request is not null)
-            {
-                // The running watcher may have read the request just before it was taken back: let it go first.
-                held ??= await FileLock.AcquireAsync(lockPath, Moment, time, cancellationToken).ConfigureAwait(false);
-            }
-
+            held = await ReplaceAsync(folder, running, replaceWait, stuck, time, cancellationToken)
+                .ConfigureAwait(false);
             if (held is null)
             {
                 var now = ReadInstance(folder);
@@ -201,6 +179,48 @@ internal sealed class WatcherSlot : IDisposable
             held.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// The take-over: asks the running watcher, by its instance id, to go, and waits for the lock. Without a running
+    /// instance to ask, it only waits. Null when the lock did not come free in time.
+    /// </summary>
+    private static async Task<FileLock?> ReplaceAsync(string folder, WatcherInstance? running, TimeSpan replaceWait,
+        TimeSpan stuck, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var lockPath = Path.Combine(folder, LockFile);
+        string? stopFile = null;
+        if (running is not null)
+        {
+            var request = Guid.NewGuid().ToString("N");
+            stopFile = StopFile(folder, running.Id, request);
+            await WriteAtomicallyAsync(stopFile, string.Create(CultureInfo.InvariantCulture,
+                    $"target={running.Id} request={request} sent={time.GetUtcNow().UtcDateTime:O}"), stuck,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        FileLock? held;
+        try
+        {
+            held = await FileLock.AcquireAsync(lockPath, replaceWait, time, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Taken back whatever happens, a cancellation too: a request left behind would stop the running watcher
+            // with nobody to take its place.
+            if (stopFile is not null)
+            {
+                TryDelete(stopFile);
+            }
+        }
+
+        if (stopFile is not null)
+        {
+            // The running watcher may have read the request just before it was taken back: let it go first.
+            held ??= await FileLock.AcquireAsync(lockPath, Moment, time, cancellationToken).ConfigureAwait(false);
+        }
+
+        return held;
     }
 
     /// <summary>

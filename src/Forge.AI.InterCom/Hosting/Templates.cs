@@ -49,12 +49,11 @@ internal static partial class Templates
     {
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(values);
-        foreach (Match match in Placeholder().Matches(template))
+        var missing = Placeholder().Matches(template)
+            .FirstOrDefault(match => !values.ContainsKey(match.Groups[1].Value));
+        if (missing is not null)
         {
-            if (!values.ContainsKey(match.Groups[1].Value))
-            {
-                throw new InvalidOperationException($"The template has a placeholder without a value: {match.Value}");
-            }
+            throw new InvalidOperationException($"The template has a placeholder without a value: {missing.Value}");
         }
 
         return Placeholder().Replace(Sections(template, values), match => values[match.Groups[1].Value]);
@@ -63,52 +62,62 @@ internal static partial class Templates
     private static string Sections(string template, IReadOnlyDictionary<string, string> values)
     {
         var kept = new List<string>();
-        (char Kind, string Key)? open = null;
+        Section? open = null;
         foreach (var line in template.Split('\n'))
         {
             var tag = SectionTag().Match(line);
-            if (!tag.Success)
+            if (tag.Success)
             {
-                if (line.Contains("{{#", StringComparison.Ordinal) || line.Contains("{{^", StringComparison.Ordinal) ||
-                    line.Contains("{{/", StringComparison.Ordinal))
-                {
-                    throw new InvalidOperationException($"A section tag must stand alone on its line: {line.Trim()}");
-                }
-
-                if (open is not { } section || (section.Kind == '#') == (values[section.Key].Length > 0))
-                {
-                    kept.Add(line);
-                }
-
-                continue;
+                open = AfterTag(open, new Section(tag.Groups[1].Value[0], tag.Groups[2].Value), line, values);
             }
-
-            var kind = tag.Groups[1].Value[0];
-            var key = tag.Groups[2].Value;
-            if (!values.ContainsKey(key))
+            else if (Keeps(open, line, values))
             {
-                throw new InvalidOperationException($"The template has a section of an unknown key: {line.Trim()}");
-            }
-
-            if (kind != '/')
-            {
-                open = open is null
-                    ? (kind, key)
-                    : throw new InvalidOperationException($"Sections do not nest: {line.Trim()}");
-            }
-            else
-            {
-                open = open is { } section && section.Key == key
-                    ? null
-                    : throw new InvalidOperationException(open is null
-                        ? $"A section closes without an open: {line.Trim()}"
-                        : $"A section closes another one: {line.Trim()} after the one of {open.Value.Key}");
+                kept.Add(line);
             }
         }
 
         return open is { } unclosed
             ? throw new InvalidOperationException($"A section is not closed: {{{{{unclosed.Kind}{unclosed.Key}}}}}")
             : string.Join('\n', kept);
+    }
+
+    /// <summary>Whether a line that is not a section tag stays: outside a section, or in one whose condition
+    /// holds.</summary>
+    private static bool Keeps(Section? open, string line, IReadOnlyDictionary<string, string> values)
+    {
+        if (line.Contains("{{#", StringComparison.Ordinal) || line.Contains("{{^", StringComparison.Ordinal) ||
+            line.Contains("{{/", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"A section tag must stand alone on its line: {line.Trim()}");
+        }
+
+        return open is not { } section || (section.Kind == '#') == (values[section.Key].Length > 0);
+    }
+
+    /// <summary>The section open after a section tag: the one the tag opens, or none after the tag that closes the
+    /// open one.</summary>
+    private static Section? AfterTag(Section? open, Section tag, string line,
+        IReadOnlyDictionary<string, string> values)
+    {
+        if (!values.ContainsKey(tag.Key))
+        {
+            throw new InvalidOperationException($"The template has a section of an unknown key: {line.Trim()}");
+        }
+
+        if (tag.Kind != '/')
+        {
+            return open is null ? tag : throw new InvalidOperationException($"Sections do not nest: {line.Trim()}");
+        }
+
+        if (open is not { } section)
+        {
+            throw new InvalidOperationException($"A section closes without an open: {line.Trim()}");
+        }
+
+        return section.Key == tag.Key
+            ? null
+            : throw new InvalidOperationException(
+                $"A section closes another one: {line.Trim()} after the one of {section.Key}");
     }
 
     /// <summary>The values of the placeholders: the names, and the times written for a reader.</summary>
@@ -131,23 +140,27 @@ internal static partial class Templates
         };
     }
 
-    /// <summary>A number of seconds as a reader says it: "2 minutes", "1 minute", "30 seconds".</summary>
+    /// <summary>A number of seconds as a reader says it: "2 minutes", "1 minute", "30 seconds". The singular follows
+    /// the number as written, so 1.04 seconds, written "1", reads "1 second".</summary>
     public static string Duration(double seconds)
     {
         if (seconds >= 60 && seconds % 60 == 0)
         {
-            var minutes = seconds / 60;
-            return minutes == 1
-                ? "1 minute"
-                : minutes.ToString("0", CultureInfo.InvariantCulture) + " minutes";
+            return Counted((seconds / 60).ToString("0", CultureInfo.InvariantCulture), "minute");
         }
 
-        return seconds == 1 ? "1 second" : Output.Seconds(seconds) + " seconds";
+        return Counted(Output.Seconds(seconds), "second");
     }
+
+    private static string Counted(string number, string unit) =>
+        number == "1" ? $"1 {unit}" : $"{number} {unit}s";
 
     [GeneratedRegex(@"\{\{([A-Za-z.]+)\}\}", RegexOptions.CultureInvariant)]
     private static partial Regex Placeholder();
 
     [GeneratedRegex(@"^[ \t]*\{\{([#^/])([A-Za-z.]+)\}\}[ \t]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex SectionTag();
+
+    /// <summary>A section tag: its kind (<c>#</c>, <c>^</c> or <c>/</c>) and its key.</summary>
+    private readonly record struct Section(char Kind, string Key);
 }

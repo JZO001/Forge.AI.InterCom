@@ -4,6 +4,12 @@ using Forge.AI.InterCom.Protocol;
 namespace Forge.AI.InterCom.Hosting;
 
 /// <summary>
+/// The guard of a publish (plan, chapter 17.4): <see cref="Accept"/> refuses an attempt by its stamp, and a foreign
+/// handle may hold up an attempt's rename for <see cref="Stuck"/> at most.
+/// </summary>
+internal sealed record PublishGuard(Func<LetterHeader, bool> Accept, TimeSpan Stuck);
+
+/// <summary>
 /// The mailbox folder: the letters, and the tool's own state in its <c>.intercom</c> subfolder. Letters are published
 /// under the shared publish lock, with a temporary name and a rename that never overwrites, so the other side never
 /// sees half a letter and two writers never take the same number.
@@ -11,6 +17,9 @@ namespace Forge.AI.InterCom.Hosting;
 internal sealed class Mailbox
 {
     public const string StateFolderName = ".intercom";
+
+    /// <summary>The prefix of the line that says the mailbox cannot be used.</summary>
+    private const string MailboxError = "MAILBOX-ERROR";
 
     private const string ProbeStem = "probe-";
     private const string PublishStem = "publish-";
@@ -47,26 +56,35 @@ internal sealed class Mailbox
     /// </summary>
     public void EnsureUsable()
     {
-        var step = "write";
-        try
+        var probe = System.IO.Path.Combine(StateFolder, Temporaries.Name(ProbeStem));
+        Try("write", () =>
         {
             Directory.CreateDirectory(StateFolder);
-            var probe = System.IO.Path.Combine(StateFolder, Temporaries.Name(ProbeStem));
             File.WriteAllText(probe, "probe", Utf8NoBom);
-            step = "read";
+        });
+        Try("read", () =>
+        {
             _ = File.ReadAllText(probe);
             _ = Directory.EnumerateFiles(Path).Take(1).ToList();
-            step = "write";
-            File.Delete(probe);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            throw InterComException.Unusable("MAILBOX-ERROR", $"{Path} {step}: {exception.Message}", exception);
-        }
+        });
+        Try("write", () => File.Delete(probe));
 
         // A probe is written without a lock: only one older than stuckSeconds, which no live writer's ever is, is a
         // killed process's.
         Temporaries.RemoveLeftovers(StateFolder, stem => stem == ProbeStem, _stuck);
+    }
+
+    /// <summary>One step of the probe: a failure makes the mailbox unusable, and the line names the step.</summary>
+    private void Try(string step, Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw InterComException.Unusable(MailboxError, $"{Path} {step}: {exception.Message}", exception);
+        }
     }
 
     /// <summary>The letters in the folder, by number. A file that is not a letter (the README) is left out.</summary>
@@ -107,7 +125,7 @@ internal sealed class Mailbox
         var path = System.IO.Path.Combine(StateFolder, "publish.lock");
         return await FileLock.AcquireAsync(path, _stuck, TimeProvider.System, cancellationToken)
                 .ConfigureAwait(false) ??
-            throw InterComException.Unusable("MAILBOX-ERROR",
+            throw InterComException.Unusable(MailboxError,
                 $"{path}: the publish lock stayed taken for {Output.Seconds(_stuck.TotalSeconds)} s.");
     }
 
@@ -121,22 +139,25 @@ internal sealed class Mailbox
     /// </summary>
     public async Task<Letter> PublishAsync(FileLock heldLock, string from, string to,
         Func<DateTimeOffset, LetterHeader> header, string body, CancellationToken cancellationToken) =>
-        await PublishAsync(heldLock, from, to, header, body, accept: null, _stuck, cancellationToken)
+        await PublishAsync(heldLock, from, to, header, body, guard: null, cancellationToken)
             .ConfigureAwait(false) ??
         throw new InvalidOperationException("A letter without a guard cannot be refused.");
 
     /// <summary>
-    /// Publishes a letter, as above, with a guard on every attempt's stamp: an attempt whose stamp
-    /// <paramref name="accept"/> refuses is not published, and the result is null (plan, chapter 17.4: a progress
-    /// letter stamped after the deadline in force would extend nothing, so it must not appear). A foreign handle may
-    /// hold up an attempt's rename for <paramref name="stuck"/>; then the mailbox counts as unusable.
+    /// Publishes a letter, as above, with a guard on every attempt's stamp: an attempt whose stamp the guard's
+    /// <see cref="PublishGuard.Accept"/> refuses is not published, and the result is null (plan, chapter 17.4: a
+    /// progress letter stamped after the deadline in force would extend nothing, so it must not appear). A foreign
+    /// handle may hold up an attempt's rename for the guard's <see cref="PublishGuard.Stuck"/>, without a guard for
+    /// <c>stuckSeconds</c>; then the mailbox counts as unusable.
     /// </summary>
     public async Task<Letter?> PublishAsync(FileLock heldLock, string from, string to,
-        Func<DateTimeOffset, LetterHeader> header, string body, Func<LetterHeader, bool>? accept, TimeSpan stuck,
+        Func<DateTimeOffset, LetterHeader> header, string body, PublishGuard? guard,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(heldLock);
         ArgumentNullException.ThrowIfNull(body);
+        var accept = guard?.Accept;
+        var stuck = guard?.Stuck ?? _stuck;
         RemoveLockedLeftovers();
         var content = Utf8NoBom.GetBytes("\n\n" + body.TrimStart('\uFEFF'));
         var number = ReadLetters().Select(letter => letter.Name.Number).DefaultIfEmpty(0).Max() + 1;
@@ -177,7 +198,7 @@ internal sealed class Mailbox
             }
         }
 
-        throw InterComException.Unusable("MAILBOX-ERROR", $"{Path}: no free letter number to publish under.");
+        throw InterComException.Unusable(MailboxError, $"{Path}: no free letter number to publish under.");
     }
 
     /// <summary>
@@ -246,7 +267,7 @@ internal sealed class Mailbox
                 // Taken meanwhile: the loop's look says so. Otherwise a handle holds the temporary file.
                 if (!taken() && TimeProvider.System.GetElapsedTime(started) >= stuck)
                 {
-                    throw InterComException.Unusable("MAILBOX-ERROR",
+                    throw InterComException.Unusable(MailboxError,
                         $"{target} could not be published for {Output.Seconds(stuck.TotalSeconds)} s: " +
                         exception.Message, exception);
                 }
@@ -375,7 +396,8 @@ internal sealed class Mailbox
                 return ("KEPT", "a folder is in its place");
             case DiskKind.NotUtf8:
                 return ("KEPT", "not written by forge-intercom");
-            case DiskKind.File when !IsTheTools(existing.Text!):
+            // A file is always looked at with its text; one without it would not be the tool's either.
+            case DiskKind.File when existing.Text is not { } current || !IsTheTools(current):
                 return ("KEPT", "not written by forge-intercom");
             case DiskKind.File when existing.Text == GeneratedFiles.Normalise(text):
                 return ("UNCHANGED", null);
@@ -403,7 +425,12 @@ internal sealed class Mailbox
                 File.Move(temporary, path, replace);
                 moved = true;
             }, _stuck, $"{path} could not be written", cancellationToken).ConfigureAwait(false);
-            return changed ? ("KEPT", "changed while init ran") : (replace ? "UPDATED" : "WROTE", null);
+            if (changed)
+            {
+                return ("KEPT", "changed while init ran");
+            }
+
+            return (replace ? "UPDATED" : "WROTE", null);
         }
         finally
         {
