@@ -1436,8 +1436,13 @@ between the start and the end are events, and it threw them away, so the person 
   (in Claude Code the Monitor tool, `timeout_ms` 1800000), not as a background command. On `RECEIPT` and on each
   `PROGRESS` the requester tells the person in a few words, unasked. A wait can outlast its monitor: Claude Code's
   Monitor stops its command after 30 minutes (read: the Monitor tool's description, 2026-12-13), and an answer with
-  progress letters may take longer. Then `wait <letter>` goes on under a new monitor at once: it decides from the
+  progress letters may take longer. Then `wait <request>` goes on under a new monitor at once: it decides from the
   publish times, and repeats the `RECEIPT` and `PROGRESS` lines it finds, of which only the new are told.
+- After the fallback reviewer's review (25.5): `PROGRESS` moves the deadline and proves nothing about the reviewer's
+  reading, since its inbox sends it on its own; `ALSO` is read when it comes; `ERROR` or `MAILBOX-ERROR` ends the wait,
+  is told, and the wait starts again only when its cause is gone, so only the monitor's own expiry resumes it; a CLI
+  without a monitor runs it in the background and reads its output every few seconds; a repeated `RECEIPT` opens no
+  gate, its `sent=` time counts.
 - The watch stays as chapter 6 has it. A wait under a monitor already says the receipt; a watch line for it would be a
   second report of the same letter.
 - The README, "Running it from an AI CLI": the same.
@@ -1447,8 +1452,9 @@ between the start and the end are events, and it threw them away, so the person 
 ### 25.3 Tests
 
 `TemplatesTests`: the requester's guide, rendered with and without a fallback reviewer, runs the wait under a monitor,
-resumes it with `wait <letter>`, tells the person about the receipt, and no longer says "in the background"; against
-the old template the test fails. `TestData/requester.without-fallback.md` changes on purpose, as in 22.6: the guard
+resumes it with `wait <request>`, tells the person about the receipt, says that a progress letter proves nothing about
+the reviewer's reading, stops after `ERROR`, counts a repeated receipt by its `sent=` time for the gate, and no longer
+says "in the background, and act on its last line"; against the old template the test fails. `TestData/requester.without-fallback.md` changes on purpose, as in 22.6: the guard
 of chapter 20 pins the guide without the fallback, and that guide changes in both branches.
 
 ### 25.4 Version and roll-out
@@ -1456,3 +1462,18 @@ of chapter 20 pins the guide without the fallback, and that guide changes in bot
 0.1.3, not published yet: its `PackageReleaseNotes` get a sentence. A repository picks the guide up with that
 version's `init --update` (`UPDATED AI/Forge.AI.InterCom/requester.md`, or `KEPT` when changed by hand); a note of the
 same rule in an assistant's local memory is no longer needed.
+
+### 25.5 The fallback reviewer's review (2026-12-13)
+
+The reviewer's inbox was not known to run, so the fallback reviewer (a Fable subagent) reviewed the change with the plan
+of chapter 26. Verdict: it can go with fixes; the diagnosis, the mechanism, the code facts the guide states (a resumed
+`wait` decides from the publish times and repeats its lines; up to 70 minutes; the Monitor's 30 minutes) and the test
+data hold. Taken, all of it:
+
+- **Required:** "`PROGRESS` … the reviewer is still at it" contradicted the guide's own gate section, since the inbox
+  sends progress letters on its own; and "when the monitor ends" also covered a wait that ended by `ERROR` or
+  `MAILBOX-ERROR` (both on stdout), so an agent would restart it without end.
+- **Suggested:** `wait <request>`, with the request the `SENT` line named (the usage's word; a receipt's name gives
+  `ERROR`); a CLI without a monitor; `ALSO` named as an event; a repeated `RECEIPT` and the gate.
+- **Nice to have:** the README's second command marked as the one after an expiry; "within the reply time of the
+  receipt's `sent=` time"; a pinned phrase for each new rule.

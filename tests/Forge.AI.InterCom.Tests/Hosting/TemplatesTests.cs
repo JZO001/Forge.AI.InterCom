@@ -200,8 +200,11 @@ public sealed partial class TemplatesTests
             guide.ShouldContain("Run it under a monitor that hands you each of its lines as it comes");
             guide.ShouldContain("the Monitor tool, `timeout_ms` 1800000");
             guide.ShouldContain("tell the person so in a few words, without being asked");
-            guide.ShouldContain("start `dotnet forge-intercom wait <letter>` under a new one at once");
-            guide.ShouldNotContain("in the background");
+            guide.ShouldContain("does not prove that Checker is still reading");
+            guide.ShouldContain("start `dotnet forge-intercom wait <request>` under a new one at once");
+            guide.ShouldContain("do not start it again until its cause is gone");
+            guide.ShouldContain("for the gate (above), its `sent=` time counts");
+            guide.ShouldNotContain("in the background, and act on its last line");
         }
     }
 }

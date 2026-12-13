@@ -670,6 +670,7 @@ the monitor expires first (Claude Code's after 30 minutes, while an answer with 
 
 ```bash
 dotnet forge-intercom send draft.md --wait
+# only when the monitor ran out first, for the request the SENT line named:
 dotnet forge-intercom wait 01_requester_to_reviewer.md
 ```
 
