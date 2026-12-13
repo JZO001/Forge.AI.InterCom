@@ -843,9 +843,13 @@ does the work; run `dotnet tool restore` before it, as for the interactive start
   the plan's credits ran out, it tries at that window's reset if it knows one, else in 15 minutes, then every 15
   minutes, for at most 12 hours (`WAKE-UNKNOWN <time> <reason>`).
 - **After any other end,** it starts a new session at once. A run that ends within an hour of its start is a failure,
-  and so is one with no event for 15 minutes, which it cuts; five failures in a row stop it (`STOPPED`, exit code 2).
-- **It owns what it starts:** Codex runs in a Windows job object, so when a run ends, the inbox it started ends with
-  it. An inbox it did not start (one of an interactive window, say) stops the script before its next run, and runs on.
+  and so is one with no event for 15 minutes, which it cuts; from the second failure in a row it waits 15 minutes
+  before the next run, and five failures in a row stop it (`STOPPED`, exit code 2). A reset time it does not believe
+  (further away than its window is long) counts as unknown.
+- **It owns what it starts:** Codex runs in a Windows job object, so when a run ends, everything the run started ends
+  with it: the inbox, and a build server too. An inbox it did not start (one of an interactive window, say) stops the
+  script before its next run, and runs on. When it cannot start at all (a failing `pending`, no Codex on `PATH`), it
+  says why and exits with 1.
 - **Its lines:** `MAILBOX`, `RUN <n> <time> log=<path>`, `SESSION <id>`, the agent's messages, `CODEX-ERROR
   <message>`, `ENDED <n> …`, `RESTART`, `WAKE`, `WAKE-UNKNOWN` and `STOPPED <reason>`. Codex's events and its error
   stream go to `%LOCALAPPDATA%\Forge.AI.InterCom\codex-unattended`; they hold the text of the letters, and are

@@ -6,7 +6,8 @@ namespace Forge.AI.InterCom.Tests.Hosting;
 /// <summary>
 /// The unattended start of the <c>codex</c> kit (plan, chapter 27): its text, and its decision after a run, tried on
 /// session logs with the script's <c>-Classify</c>, so no Codex runs. One sample is a reviewer's real stop (Codex CLI
-/// 0.177.3, the ids taken out); the others are made. The decision runs under Windows PowerShell, so on Windows only.
+/// 0.177.3, the ids taken out); the others are made. The decision runs under Windows PowerShell 5.1, and under
+/// PowerShell 7 too when it is installed, so on Windows only.
 /// </summary>
 public sealed class CodexUnattendedTests : IDisposable
 {
@@ -42,12 +43,14 @@ public sealed class CodexUnattendedTests : IDisposable
         script.ShouldAllBe(letter => letter < 0x80, "Windows PowerShell 5.1 reads a file without a BOM as ANSI");
     }
 
-    [Theory]
+    [WindowsOnlyTheory]
     [InlineData("codex-measured-0.177.3", "WAKE-UNKNOWN 2026-12-13T13:03:30Z reached workspace_member_credits_depleted")]
     [InlineData("codex-clear-5-hour", "WAKE 2026-12-13T13:03:30Z (5-hour)")]
     [InlineData("codex-weekly", "WAKE 2026-12-19T14:51:27Z (weekly)")]
     [InlineData("codex-both-windows", "WAKE 2026-12-19T14:51:27Z (5-hour, weekly)")]
-    [InlineData("codex-past-reset", "WAKE-UNKNOWN 2026-12-13T12:15:00Z reset past or missing")]
+    [InlineData("codex-past-reset", "WAKE-UNKNOWN 2026-12-13T12:15:00Z reset past, missing or out of range")]
+    [InlineData("codex-far-reset", "WAKE-UNKNOWN 2026-12-13T12:15:00Z reset past, missing or out of range")]
+    [InlineData("codex-millisecond-reset", "WAKE-UNKNOWN 2026-12-13T12:15:00Z reset past, missing or out of range")]
     [InlineData("codex-no-entry", "WAKE-UNKNOWN 2026-12-13T12:15:00Z no codex entry")]
     [InlineData("codex-no-full-window", "WAKE-UNKNOWN 2026-12-13T12:15:00Z no window at 100 percent")]
     [InlineData("codex-error-after-limit", "NOT-LIMIT")]
@@ -56,11 +59,6 @@ public sealed class CodexUnattendedTests : IDisposable
     [InlineData(null, "WAKE-UNKNOWN 2026-12-13T12:15:00Z no session log")]
     public async Task TheDecision_ShouldReadTheRunsOwnLog(string? sample, string expected)
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         var script = _temp.WriteFile("codex-unattended.ps1", Script());
         var log = _temp.Combine("session.jsonl");
         if (sample is not null)
@@ -71,12 +69,26 @@ public sealed class CodexUnattendedTests : IDisposable
             await resource.CopyToAsync(file);
         }
 
-        (await ClassifyAsync(script, log)).ShouldBe(expected);
+        (await ClassifyAsync(WindowsPowerShell, script, log)).ShouldBe(expected, "Windows PowerShell 5.1");
+        if (PowerShell7() is { } pwsh)
+        {
+            (await ClassifyAsync(pwsh, script, log)).ShouldBe(expected, "PowerShell 7");
+        }
     }
 
-    private static async Task<string> ClassifyAsync(string script, string log)
+    private static string WindowsPowerShell => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+        "WindowsPowerShell", "v1.0", "powershell.exe");
+
+    /// <summary>PowerShell 7 on the path, or null when it is not installed.</summary>
+    private static string? PowerShell7() =>
+        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+        .Where(folder => folder.Length > 0)
+        .Select(folder => Path.Combine(folder, "pwsh.exe"))
+        .FirstOrDefault(File.Exists);
+
+    private static async Task<string> ClassifyAsync(string shell, string script, string log)
     {
-        var start = new ProcessStartInfo("powershell.exe")
+        var start = new ProcessStartInfo(shell)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -94,7 +106,16 @@ public sealed class CodexUnattendedTests : IDisposable
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
         var errors = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync().WaitAsync(Patience);
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(Patience);
+        }
+        catch (TimeoutException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw;
+        }
+
         process.ExitCode.ShouldBe(0, await errors);
         return (await output).Trim();
     }

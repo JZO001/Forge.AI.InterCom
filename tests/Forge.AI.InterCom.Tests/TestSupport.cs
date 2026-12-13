@@ -260,3 +260,17 @@ internal static class MailboxFiles
     public static string Stamp(DateTimeOffset moment) =>
         moment.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 }
+
+/// <summary>A theory that runs on Windows alone, and shows as skipped elsewhere rather than passing silently: for a
+/// test of a Windows script (plan, 27.6).</summary>
+[System.AttributeUsage(System.AttributeTargets.Method)]
+internal sealed class WindowsOnlyTheoryAttribute : TheoryAttribute
+{
+    public WindowsOnlyTheoryAttribute()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Skip = "Windows only: the script runs under Windows PowerShell.";
+        }
+    }
+}

@@ -1942,3 +1942,34 @@ need no second look; points 1 and 2 closed. Taken, all of it, as 27.3 and 27.6 n
 - **Not yet:** the live trial with the real Codex (the isolation, the approval policy in `thread_settings_applied`,
   whether the processes of Codex's sandbox stay in the job, and a real limit), and the requester's side; both wait
   for the reviewer and for the next limit.
+
+### 27.12 The fallback reviewer's code review (2026-12-14)
+
+The reviewer was out until 23:50Z (the maintainer's word), so the code review of `a6f53eb` went to the fallback
+reviewer (a Fable subagent). Verdict: approve with changes. It probed the decision with `-Classify`, ran the exact
+command line against a copy of the npm `codex.cmd` shim with a workspace named `w & (x) 100%done %PATH% ^c !USERNAME!
+é日本` and a mailbox ending in `& echo INJECTED` (every argument arrived byte-exact, nothing was injected), and checked
+the structs' sizes (144 and 112 bytes for the extended limits on x64 and x86, 48 for the accounting). Taken:
+
+- **Required:** (1) a clear limit's wake was not bounded: a `resets_at` in 2100 gave a wake in 2100, and one in
+  milliseconds made `FromUnixTimeSeconds` throw, which ended the script with a raw error; now a reset is believed only
+  when it is a time in seconds within the window's length from now (plus 10 minutes), else the decision is
+  `WAKE-UNKNOWN … reset past, missing or out of range`, with its bounds; two fixtures, and a mutant without the range
+  check is caught. (2) The live run with the real Codex before the merge: 27.13.
+- **Suggested, taken:** a pause of `-RetryMinutes` from the second failure in a row, so an outage of a few minutes does
+  not end the night (the bound of five stays); the test shows as skipped off Windows (`WindowsOnlyTheory`), starts
+  Windows PowerShell by its full path, kills it on a time-out, and runs every fixture under PowerShell 7 too when it
+  is installed.
+- **Suggested, not taken now:** the trial's harness in the repository, so the loop can be tried again after a change.
+  It is in Python, which the repository does not use; a PowerShell port, or Python as a tool of the repository, is the
+  maintainer's decision.
+- **Nice to have, taken:** `/v:off` on `cmd.exe`, since `/d` does not switch off a delayed expansion the registry
+  turns on; a missing `dotnet` gives a line, not a strict-mode error on `$LASTEXITCODE`; `$event`, an automatic
+  variable, renamed; the process handle disposed after each run; the console's encoding set only where there is a
+  console; the README says that a start that cannot run exits with 1, and that everything a run started ends with it.
+- **Nice to have, left:** the silence is measured by the wall clock, so a sleep of the computer during a run cuts a
+  healthy run when it wakes: one failure, which the next run's success clears.
+
+**Checked after the fixes:** 491 tests on `net8.0` and `net10.0`, the fixtures under PowerShell 7 too; the local Sonar
+check; the trial S1–S9 again, all passed (the wake 10.6 s after the reset), and S10: three quick failures, no pause
+after the first (0.5 s), a pause of `-RetryMinutes` after the second (6.4 s for 0.1 minutes), then `STOPPED`.

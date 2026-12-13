@@ -73,13 +73,13 @@ function Find-Event([string[]] $lines, [string] $payloadType, [string] $limitId)
         $line = $lines[$i]
         if (-not $line.Contains('"' + $payloadType + '"')) { continue }
         if ($limitId -and -not $line.Contains('"' + $limitId + '"')) { continue }
-        $event = ConvertFrom-JsonLine $line
-        if ((Get-Field $event 'type') -ne 'event_msg' -or (Get-Field $event 'payload', 'type') -ne $payloadType) {
+        $parsed = ConvertFrom-JsonLine $line
+        if ((Get-Field $parsed 'type') -ne 'event_msg' -or (Get-Field $parsed 'payload', 'type') -ne $payloadType) {
             continue
         }
 
-        if ($limitId -and (Get-Field $event 'payload', 'rate_limits', 'limit_id') -ne $limitId) { continue }
-        return $event
+        if ($limitId -and (Get-Field $parsed 'payload', 'rate_limits', 'limit_id') -ne $limitId) { continue }
+        return $parsed
     }
 
     return $null
@@ -89,6 +89,23 @@ function Test-UsageLimit($info) {
     if ($null -eq $info) { return $false }
     if ($info -is [string]) { return $info -eq 'usage_limit_exceeded' }
     return $null -ne $info.PSObject.Properties['usage_limit_exceeded']
+}
+
+# A window's reset, or null when it is missing, not a time in seconds, or further away than the window is long (plus
+# 10 minutes): such a value is not believed, so the decision falls to WAKE-UNKNOWN and its bounds.
+function Get-Reset($window, [DateTimeOffset] $now) {
+    $resets = Get-Field $window 'resets_at'
+    $minutes = Get-Field $window 'window_minutes'
+    $length = 10080
+    if ($minutes -is [ValueType] -and [double]$minutes -gt 0) { $length = [double]$minutes }
+    try {
+        $reset = [DateTimeOffset]::FromUnixTimeSeconds([long]$resets)
+    } catch {
+        return $null
+    }
+
+    if ($null -eq $resets -or $reset -gt $now.AddMinutes($length + 10)) { return $null }
+    return $reset
 }
 
 function Get-WindowName($window, [string] $key) {
@@ -120,9 +137,7 @@ function Get-Decision([string] $logPath, [DateTimeOffset] $now) {
         $window = Get-Field $codex 'payload', 'rate_limits', $key
         $used = Get-Field $window 'used_percent'
         if ($null -ne $used -and [double]$used -ge 100) {
-            $resets = Get-Field $window 'resets_at'
-            $reset = if ($null -ne $resets) { [DateTimeOffset]::FromUnixTimeSeconds([long]$resets) } else { $null }
-            $full += @{ Name = (Get-WindowName $window $key); Reset = $reset }
+            $full += @{ Name = (Get-WindowName $window $key); Reset = (Get-Reset $window $now) }
         }
     }
 
@@ -137,7 +152,7 @@ function Get-Decision([string] $logPath, [DateTimeOffset] $now) {
     if ($null -ne $reached) { $reason = 'reached ' + $reached }
     elseif ($null -eq $codex) { $reason = 'no codex entry' }
     elseif ($full.Count -eq 0) { $reason = 'no window at 100 percent' }
-    elseif ($future.Count -eq 0) { $reason = 'reset past or missing' }
+    elseif ($future.Count -eq 0) { $reason = 'reset past, missing or out of range' }
 
     if ($null -eq $reason) {
         $names = ($future | ForEach-Object { $_.Name }) -join ', '
@@ -175,16 +190,25 @@ function Stop-Script([string] $reason, [string[]] $details) {
 
 # The tool's pending, read as UTF-8: the mailbox, and whether an inbox runs on this machine.
 function Invoke-Pending {
-    $console = [Console]::OutputEncoding
+    $console = $null
     $saved = $ErrorActionPreference
-    [Console]::OutputEncoding = $Utf8
     $ErrorActionPreference = 'Continue'
     try {
+        try {
+            $console = [Console]::OutputEncoding
+            [Console]::OutputEncoding = $Utf8
+        } catch {
+            $console = $null
+        }
+
         $out = @(& dotnet forge-intercom pending 2>&1 | ForEach-Object { [string]$_ })
         $code = $LASTEXITCODE
+    } catch {
+        $out = @('dotnet forge-intercom pending could not run: ' + $_)
+        $code = 1
     } finally {
         $ErrorActionPreference = $saved
-        [Console]::OutputEncoding = $console
+        if ($null -ne $console) { [Console]::OutputEncoding = $console }
     }
 
     $line = $out | Where-Object { $_ -like 'MAILBOX *' } | Select-Object -First 1
@@ -370,7 +394,7 @@ function Close-Job([IntPtr] $job) {
 function Start-CodexRun([string] $prompt, [IntPtr] $job) {
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
-    $info.Arguments = '/d /s /c "set /p "INTERCOM_RUN_GO=" & "%INTERCOM_RUN_CODEX%" exec --json ' +
+    $info.Arguments = '/d /v:off /s /c "set /p "INTERCOM_RUN_GO=" & "%INTERCOM_RUN_CODEX%" exec --json ' +
         '-C "%INTERCOM_RUN_WORKSPACE%" --sandbox workspace-write --add-dir "%INTERCOM_RUN_MAILBOX%" ' +
         '-c approval_policy=never "%INTERCOM_RUN_PROMPT%""'
     $info.UseShellExecute = $false
@@ -412,9 +436,9 @@ function Show-Event([string] $line, $state) {
         $text = Get-Field (ConvertFrom-JsonLine $line) 'item', 'text'
         if ($text) { Write-Host $text }
     } elseif ($line.Contains('"turn.failed"') -or $line.Contains('"type":"error"')) {
-        $event = ConvertFrom-JsonLine $line
-        $message = Get-Field $event 'error', 'message'
-        if (-not $message) { $message = Get-Field $event 'message' }
+        $parsed = ConvertFrom-JsonLine $line
+        $message = Get-Field $parsed 'error', 'message'
+        if (-not $message) { $message = Get-Field $parsed 'message' }
         if ($message) { Write-Report ('CODEX-ERROR ' + $message) }
     }
 }
@@ -554,12 +578,14 @@ while ($true) {
     $job = [ForgeInterCom.UnattendedJob]::Create()
     $cut = $false
     $exit = 'none'
+    $process = $null
     try {
         $process = Start-CodexRun (Get-Prompt $after) $job
         $cut = Wait-CodexRun $process $state $events $errors
         if ($process.HasExited) { $exit = [string]$process.ExitCode }
     } finally {
         $left = Close-Job $job
+        if ($null -ne $process) { $process.Dispose() }
         $events.Dispose()
         $errors.Dispose()
         if ($left -gt 0) { Write-Report ('CODEX-ERROR ' + $left + ' processes of the run did not end') }
@@ -588,6 +614,7 @@ while ($true) {
         }
 
         Write-Report ('RESTART failures=' + $failures)
+        if ($failures -ge 2) { Wait-Until ((Get-UtcNow).AddMinutes($RetryMinutes)) }
         $after = 'ended'
         continue
     }
