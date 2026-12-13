@@ -1653,8 +1653,13 @@ The requester (Claude Code) shows the same symptom, the maintainer says.
   `thread.started` and `turn.failed`); `-C`, `--sandbox` and `--add-dir` are there as in the interactive start;
   `--ask-for-approval` is not.
 - **`codex exec resume <session id> [PROMPT]`** continues a session with a new message. Its help lists no `-C`,
-  `--sandbox` or `--add-dir`: whether a resumed session keeps the restricted sandbox and the mailbox as a writable
-  root is not known.
+  `--sandbox` or `--add-dir`. The reviewer tried it (letter 03): after `resume` the three are errors; the parent's,
+  before `resume`, are parsed, and the tagged source passes the directory and the writable roots on. A resumed session
+  under Windows' sandbox is not measured.
+- **What `exec` does without a person** (the reviewer, from the 0.177.4 source, letter 03): it turns down a request
+  for approval (a command, a file change) and `request_user_input`, and cancels an MCP elicitation; the model may still
+  end its turn on a question. In `--json`, `turn.failed` carries the error's message, not its code: the code
+  (`usage_limit_exceeded`) is in the session log only.
 - **The interactive window** takes no input from outside: a script cannot type into it reliably, and an `exec resume`
   of its session would be a second writer of one session, which the window does not see.
 
@@ -1679,36 +1684,68 @@ A second way to start the reviewer, beside `start_codex_intercom.bat`, for a nig
   7), and `start_codex_intercom_unattended.bat` at the root, which runs it (`powershell.exe -NoProfile
   -ExecutionPolicy Bypass -File …`), with CRLF as in 22.10. Both are files of the `codex` kit: in the record, `KEPT`
   when changed by hand, written by `init --update` (`WROTE`).
-- **The start:** the mailbox as today (`pending`'s `MAILBOX` line; a failing `pending` starts nothing). Then
-  `codex exec --json -C <workspace> --sandbox workspace-write --add-dir <mailbox> "<first instruction>"`: the
-  instruction of 22.12, and one sentence more: nobody reads this session's messages as they come, so the receipts, the
-  replies and the watch go on without waiting for the person. The session's id comes from the `thread.started` event,
-  and the script prints it. The console shows the agent's messages and the script's own lines; the JSONL goes to a log
-  file in the user's temporary folder, named after the session.
-- **When `codex exec` ends,** the script reads the session's log and decides:
-  1. **A usage limit** (the turn ended with `usage_limit_exceeded`): the wake time is the latest `resets_at` among the
-     windows at 100 % in the last `codex` entry, plus 10 seconds (the maintainer's margin); the weekly window when it
-     is the full one. It says `WAKE <time> (<window>)`.
-  2. **A limit without a known reset** (no full window in the last entry, no entry, or a format the script does not
-     know): a try every 15 minutes, and a line that says the log was not understood (`WAKE-UNKNOWN …`). A refused turn
-     costs a second and no tokens (27.1).
-  3. **Any other end** (the turn ended on its own, or an error): a wake at once, at most three within ten minutes;
-     then the script stops with the last error and exit code 2. No loop without an end (invariant 8): it ends by this
-     bound, or by the person.
+- **Every run the same, the first and each wake:** the mailbox as today (`pending`'s `MAILBOX` line; a failing
+  `pending` starts nothing), then a new session with an explicit contract of permissions (the reviewer, letter 03):
+
+  ```powershell
+  $codexArgs = @('exec', '--json', '-C', $workspace, '--sandbox', 'workspace-write', '--add-dir', $mailbox,
+      '-c', 'approval_policy="never"', $prompt)
+  & $codex.Source @codexArgs
+  ```
+
+  `exec` has no flag for the approval policy, and its help marks `-c` as deprecated: the trial reads the policy and the
+  writable roots from the session's `thread_settings_applied` event. The session's id comes from `thread.started`, and
+  the script prints it.
+- **A new session at every wake,** not `exec resume`: the requests' state is in the letters (invariant 5), and
+  `pending` finds it; only the conversation is lost. A later version may resume, once a trial on Windows shows that a
+  resumed session keeps the sandbox, the writable root and the approval policy (with the parent's options before
+  `resume`, 27.2).
+- **The instructions.** The first is that of 22.12, and: nobody reads this session's messages as they come; go on
+  alone, and when something a review needs is missing, say so in the letter, not in a question to the person. The
+  wake's is the same, and: "A usage limit stopped the previous session; it may have reset. Run `pending`, then `inbox`,
+  without `--replace`. Go on with the requests already acknowledged; give an open request without a receipt a late
+  receipt; leave a closed one. Write each letter in the language of its request. If `inbox` says `RUNNING` or `BUSY`,
+  do not take it over: say so, and end the turn." The fallback reviewer is the requester's business, not this one's.
+- **The script owns its Codex and what it starts:** it runs Codex in a Windows job object that ends its processes when
+  the script closes it, which it does when a run ends or is cut (below). So an inbox the turn started does not outlive
+  its run, and the next session starts a plain `inbox`. The job stops no process by its id (invariant 7): no number is
+  looked up, so none can be reused. If the trial shows that Codex's sandbox starts processes outside the job, the safe
+  way is a take-over checked under the lock (`inbox --replace` with the expected instance id: a change of the tool,
+  not in this slice); until then, an inbox left running stops the script, as below.
+- **Before each wake,** `pending`: an `INBOX running …` line is an inbox that is not the script's, since its own ended
+  with the job. The script starts no Codex: it prints `pending`'s lines and stops with exit code 2, and that inbox runs
+  on.
+- **The streams:** the script closes Codex's standard input (a piped input is appended to the prompt), and reads its
+  output and its errors at the same time, so neither fills up. The console shows the agent's messages and the script's
+  own lines; the JSONL and the error stream go to two files in `%LOCALAPPDATA%\Forge.AI.InterCom\codex-unattended\`,
+  named by the repository, the start time and the session id. They hold the text of the letters and of the answers,
+  so they stay on the machine; the script deletes those older than 7 days when it starts.
+- **When a run ends,** the script decides from this run's session log alone: a new session per run, so its file is
+  this run's, and an earlier run's limit cannot classify it; a partial last line is skipped. Whether it was a limit,
+  and when to wake, are two decisions:
+  1. **Not a limit** (no `task_complete` with `codex_error_info` `usage_limit_exceeded`): a new session at once. Three
+     such ends within ten minutes, the first run's included, stop the script with the last error and exit code 2.
+  2. **A limit with a clear blocking window:** this run's last `codex` entry has one window or both at 100 %, with a
+     reset in the future, and `rate_limit_reached_type` names no other quota. The wake is at the later such reset plus
+     10 seconds (the maintainer's margin): `WAKE <time> (<window>)`; the weekly window when it is the full one.
+  3. **A limit with no known reset:** the reached type names another quota (`workspace_member_credits_depleted`, as in
+     27.1), or the reset is missing or past, or this run wrote no `codex` entry (a refusal at the start may write
+     none): `WAKE-UNKNOWN <reason>`. The first try is at the latest reset still in the future that this run or an
+     earlier one showed, plus 10 seconds, or else in 15 minutes; then one every 15 minutes; 12 hours after the first
+     refusal the script stops with exit code 2, so an account that needs a refill does not try without end. The wake
+     instruction says only that the limit may have reset.
+
+  The intervals and the bounds are parameters with these defaults. No loop without an end (invariant 8): the script
+  ends by these bounds, or by the person.
+- **A run without events:** an active turn reads its inbox every few seconds, so a run with no JSONL event for 15
+  minutes hangs. The script closes its job, and counts it as a non-limit end.
 - **The wait** goes by the wall clock, checked every 30 seconds, so a computer that slept across the reset wakes the
   reviewer right after it wakes up. A sleeping computer runs no script: for a night's work it stays awake (the README
   says so); a wake timer of the Task Scheduler is not in this slice.
-- **The wake:** `codex exec resume <id> --json "<wake instruction>"`: "Your usage limit has reset. Read
-  AI/Forge.AI.InterCom/codex.md and start the review watch again. An inbox the previous turn started may still run,
-  with nobody reading its output: take it over with `inbox --replace`." That is `codex.md`'s own case for
-  `--replace`: an identified old instance whose output nobody reads. If the trial (27.6) shows that a resumed session
-  loses the sandbox or the writable root, the wake starts a new `codex exec` session with the first instruction
-  instead: the state is in the letters (invariant 5), and `pending` finds the open requests; only the conversation is
-  lost.
 - **Not at every reset:** the maintainer's first idea was a poke at every reset. The script owns the process, so it
   knows when the turn stopped; a turn that still runs needs no poke, and a poke into it would be a second writer.
-- **The end:** Ctrl+C, or closing the window, ends the script and its Codex. A person who wants to talk to the
-  reviewer stops it and goes on in the window with `codex resume <id>`.
+- **The end:** Ctrl+C, or closing the window, ends the script, and its job ends Codex and its inbox. A person who wants
+  to talk to the reviewer stops it, and starts the interactive window (`start_codex_intercom.bat`).
 - **Not in the tool's code:** the session log's format is Codex's and may change with its version. In the kit, a
   repository can mend the script in place (`KEPT`) without waiting for a release, and the tool stays CLI-neutral
   (chapter 8).
@@ -1719,12 +1756,15 @@ A second way to start the reviewer, beside `start_codex_intercom.bat`, for a nig
 
 ### 27.4 Options considered
 
-- **(A)** *Proposed:* the loop of 27.3: one long `exec` turn, as today's active turn, started again after a stop.
+- **(A)** *Proposed:* the loop of 27.3: one long `exec` turn, as today's active turn, and a new one after a stop.
 - **(B)** The script runs `inbox` itself, and starts a Codex turn only for a `REQUEST` or a `NEW` line: the Roadmap's
   "waking a closed reviewer turn". No turn runs while nothing comes, so the idle reading's tokens are saved and the
   limit comes later; but the reviewer's life cycle changes (chapter 8, 18.10): the receipt comes from a turn started
-  for it, which must fit the two-minute window, and `codex.md` needs a second way of working. A next step, once (A)
-  shows how much an idle active turn costs.
+  for it, which must fit the two-minute window, and `codex.md` needs a second way of working. A next step, after a
+  measurement (the reviewer's suggestion, letter 03): on the same account and model, 30 to 60 minutes of an idle `exec`
+  watch, and as long with no turn; the quota's percent at the start and at the end, and the cached and the fresh
+  tokens. One measurement gives no fixed share of the window. The time a new turn takes to its receipt is measured
+  for the two-minute window too.
 - **(C)** Typing into the interactive window (simulated keys): it needs the window in front, and breaks on a locked
   screen. Rejected.
 - **(D)** The loop in the tool's code, tested with xUnit: it would put Codex's internal format into the package, and a
@@ -1735,27 +1775,41 @@ A second way to start the reviewer, beside `start_codex_intercom.bat`, for a nig
 - **"Running the reviewer":** the unattended start; what it does, and what it does not (a sleeping computer; the weekly
   limit waits for its own reset; the person talks to the reviewer only after stopping it).
 - **"Running it from an AI CLI", the requester:** Claude Code's own continuation after a usage limit
-  (`autoContinueAtUsageLimit`, on by default for a subscription), its limits (an open interactive session, three
-  continuations, a computer asleep across the reset), and a computer that stays awake.
+  (`autoContinueAtUsageLimit`, on by default for a subscription), as its documentation says it for the version named
+  (2.1.346), and a computer that stays awake. The three continuations and the wait for Enter after a sleep are said
+  as the documentation's until the trial (27.6) has seen them.
 - **The Roadmap's item 2** narrowed: the wake after a limit is there; a turn started per request (B) stays.
 - No change in the tool's commands, output lines or settings.
 
 ### 27.6 Tests and the trial
 
 - `TemplatesTests` and `InitCommandTests`: both files render with no `{{`; the `.bat` with CRLF and the `.ps1` in
-  ASCII; they name `codex exec`, `resume`, `--sandbox workspace-write`, `--add-dir`, `usage_limit_exceeded` and
-  `resets_at`; `init` with the `codex` kit writes both, `--reviewer-kit none` neither, and `--update` after a hand
-  change keeps them (`KEPT`).
-- **A trial with a stub Codex** (as in 22.13): a `codex.cmd` that writes a session log with a limit whose reset is a
-  minute away, and exits; the script says `WAKE`, waits, and calls `resume` with the id at the reset plus 10 seconds;
-  a log without a full window gives `WAKE-UNKNOWN` and the 15-minute try (the intervals are parameters with defaults,
-  so the trial runs them short); three quick other ends stop it with exit code 2; a failing `pending` starts nothing;
-  the path of a mailbox with non-ASCII letters reaches Codex intact (22.14).
-- **Before the live trial, by hand:** whether `exec resume` keeps the sandbox and the mailbox as a writable root (the
-  resumed session writes a file into the mailbox), and what `exec` does with an approval request.
-- **The live trial, with the reviewer:** one real limit: the stop, `WAKE`'s time, the wake, and the receipts after it.
-- **The requester's side:** at its next limit, whether Claude Code went on by itself, and whether its monitors were
-  still running after it (the watch starts again at the monitor's expiry anyway).
+  ASCII; they name `codex exec`, `--sandbox workspace-write`, `--add-dir`, `approval_policy`, `usage_limit_exceeded`
+  and `resets_at`, and the wake instruction does not name `--replace`; `init` with the `codex` kit writes both,
+  `--reviewer-kit none` neither, and `--update` after a hand change keeps them (`KEPT`).
+- **The decision alone:** the script's decision runs without Codex (`-Classify <log>`, which prints the decision's
+  line), on fixtures: one from the measured interactive log of 27.1 (Codex 0.177.3, with the ids and the paths taken
+  out), and, after the live trial, one from a real `exec --json` limit; and made ones: a weekly limit, both windows
+  full, a past reset, the credits depleted with a full 5-hour window, a refusal with no `codex` entry, a non-limit
+  error after an earlier run's limit, and a partial last line. A test runs them on Windows; the trial too.
+- **A trial with a stub Codex** (as in 22.13), the intervals and the bounds short: a limit whose reset is a minute
+  away gives `WAKE`, the wait, and a new session at the reset plus 10 seconds with the same contract; the unknown
+  reset gives `WAKE-UNKNOWN`, the tries, and the stop at its bound; three quick non-limit ends stop the script with
+  exit code 2; a run without events is cut; a stub that writes much to both streams does not hang; a failing `pending`
+  starts nothing; the arguments as the stub receives them under Windows PowerShell 5.1 (the TOML quotes, and a
+  mailbox path with non-ASCII letters, 22.14).
+- **The job and the inboxes, with real processes:** a stub that starts a real `inbox` and exits at a limit: the inbox
+  ends with the job; Ctrl+C during the wait and during a run; an inbox of another started during the wait (its
+  `WATCHING` line): the script stops before the wake, and that inbox runs on. `WATCHING` proves the slot, not a
+  reader: only a real request and its receipt prove the reading.
+- **The isolation, by hand with the real Codex:** a session with the contract works in the workspace, writes into a
+  scratch mailbox, and cannot write into a scratch folder outside both; `thread_settings_applied` shows the approval
+  policy `never`; and whether the processes of Codex's sandbox stay in the job.
+- **The live trial, with the reviewer:** one real limit: the stop, the `WAKE` line and its time, the wake, and the
+  letters after it: a request acknowledged before the stop goes on, an open one without a receipt gets a late receipt,
+  one closed meanwhile is left.
+- **The requester's side:** at its next limit, whether Claude Code went on by itself (and the three continuations,
+  and the sleep), and whether its monitors still ran after it (the watch starts again at the monitor's expiry anyway).
 
 ### 27.7 Version and roll-out
 
@@ -1773,3 +1827,25 @@ The next unpublished version, with chapters 25 and 26; `PackageReleaseNotes` get
    window. Does it match what your plan shows? Or should the script take the 5-hour window's reset whenever the turn
    ended with a limit?
 5. Is there anything in `exec` that would make the turn wait for a person (an approval, a question)?
+
+### 27.9 The reviewer's review of the plan (letters 01–03)
+
+Letter 01 went at 22:24:27Z, the receipt (02) came in 8 seconds, the answer (03) at 22:27:04Z. Verdict: (A) can be
+built, with three fixes. Taken, all of it, as 27.2 to 27.6 now say:
+
+- **Required:** (1) an explicit contract of permissions, the same at the start and at each wake: a new session, the
+  approval policy given, the isolation checked; (2) the wake must not take over another inbox: a general `--replace`
+  can hit an interactive inbox started during the night, and the holder may change between a `pending` and the
+  `--replace`, since `WatcherSlot.ClaimAsync` picks the instance itself; now the script owns its processes through a
+  job, the wake starts a plain `inbox`, and an inbox left running stops the script; (3) the limit and the reset are two
+  decisions, bound to this run: a new session per run, a clear blocking window or `WAKE-UNKNOWN` (credits, a missing
+  or past reset, no entry), a bound on the 15-minute tries, the first run counted in the three, and the fixtures.
+- **Suggested:** the wake instruction says what to do with the acknowledged, the unacknowledged and the closed
+  requests; the streams (stdin closed, both read at once, the logs' place and their keeping); the Claude Code details
+  tied to 2.1.346, with the continuations and the sleep left to the trial.
+- **Nice to have:** the measurement before (B), in 27.4.
+- **Her answers:** (A) now and (B) later; a new session first; the woken turn needs only the mailbox and the
+  documented states, and the script handles only what it started; the current run is read, and the blocking quota
+  found, since the 5-hour reset as a general default would be wrong for a weekly limit or depleted credits; `exec`
+  turns down approvals and questions, so the instruction asks it to go on alone, and the script notices a run that
+  hangs.
