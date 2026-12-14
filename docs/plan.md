@@ -2158,7 +2158,7 @@ removed. They were no longer in the registry when the cause was measured.
 ### 29.1 The fallback reviewer's code review (2026-12-14)
 
 The reviewer was away by the maintainer's word, so the fallback reviewer read `71e8a80`. Verdict: it may go, with one
-fix. Taken:
+fix. Its points:
 
 - **Required:** the new `ISOLATION` line was 121 characters long; it is wrapped. The length check that missed it
   counted the line end of a CRLF file: measure with the `\r` taken out.
@@ -2166,12 +2166,16 @@ fix. Taken:
   expanded, it read the script's own environment, which the script changes on the way, so a `%DOTNET_ROOT%` in the
   PATH would have been a false alarm, and an SDK writing the PATH back expanded would have gone unseen. A run that
   stops before step 5 says what changed in a `PATH-CHANGED` line of its own, after its `FAILED` line. The message says
-  that what the run added stays in the registry, to be taken out by hand; the script does not write it back, since that
+  that the registry keeps the change, to be set right by hand; the script does not write the PATH back, since that
   would undo a change another program made meanwhile. A change that adds nothing names what was removed, or says that
-  only the order, the case or the kind changed. The script's help names the PATH among what it only reads.
+  only the order, the count, the case or the kind changed. The script's help names the PATH among what it only reads.
 - **Not taken:** the same comparison after each target's installation: the final one is enough to stop a release.
 
 **Checked:** `local.1233`: `DONE`, the registry's PATH the same string after the run. Mutants without the switch: a
 full run stopped at `ISOLATION`, naming the three entries, with no `PATH-CHANGED` line besides; a run stopped at `NAMES`
 (the forbidden word list set to a word the package carries) printed `PATH-CHANGED` with its `build` entry. The PATH and
 the script were restored from copies after each.
+
+The follow-up (`218dab3`, the same reviewer): the required point closed, nothing new required. Its suggestion, taken:
+the comment of `Get-UserStateFingerprint` stands above its function again. Its notes, taken: a duplicate entry is
+named among the count, and both messages say "set it right by hand", which fits a removal too.

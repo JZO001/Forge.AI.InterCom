@@ -298,8 +298,6 @@ function Get-FileState([string] $path) {
     if (Test-Path $path -PathType Leaf) { Get-Sha256 ([System.IO.File]::ReadAllBytes($path)) } else { 'absent' }
 }
 
-# What the user's own dotnet and NuGet state looks like, to prove a run left it as it was: the entries and times of the
-# folders a dotnet or NuGet call without this script's variables would write into.
 # The user's PATH as the registry holds it: unexpanded, with its kind. Expanded, it would read this script's own
 # environment, which the script changes on the way (the fallback reviewer, 2026-12-14; plan, chapter 29).
 function Get-UserPath {
@@ -320,10 +318,12 @@ function Get-PathChange($before, $after) {
     $parts = @()
     if ($added.Count -gt 0) { $parts += 'added: ' + ($added -join '; ') }
     if ($removed.Count -gt 0) { $parts += 'removed: ' + ($removed -join '; ') }
-    if ($parts.Count -eq 0) { $parts += "the same entries, their order, case or kind changed ($($after.Kind))" }
+    if ($parts.Count -eq 0) { $parts += "the same entries, their order, count, case or kind changed ($($after.Kind))" }
     $parts -join '; '
 }
 
+# What the user's own dotnet and NuGet state looks like, to prove a run left it as it was: the entries and times of the
+# folders a dotnet or NuGet call without this script's variables would write into.
 function Get-UserStateFingerprint([string] $cliHome, [string] $packages, [string] $httpCache) {
     $parts = foreach ($folder in @($packages, (Join-Path $cliHome '.dotnet'), $httpCache)) {
         if (Test-Path $folder -PathType Container) {
@@ -741,8 +741,8 @@ try {
     $pathChange = Get-PathChange $userPathBefore (Get-UserPath)
     if ($null -ne $pathChange) {
         $pathReported = $true
-        Fail ("the user's PATH changed during the run ($pathChange). What the run added stays in the registry: " +
-            'take it out by hand. If another program changed it, run it again')
+        Fail ("the user's PATH changed during the run ($pathChange). The registry keeps the change: set the PATH " +
+            'right by hand. If another program changed it, run it again')
     }
     Say ("ISOLATION the user's package folder, CLI home, resolver cache, HTTP cache, PATH and Documents as before " +
         'the run')
@@ -780,7 +780,7 @@ finally {
         try {
             $pathChange = Get-PathChange $userPathBefore (Get-UserPath)
             if ($null -ne $pathChange) {
-                Say "PATH-CHANGED the user's PATH changed during the run ($pathChange): take out by hand what it added"
+                Say "PATH-CHANGED the user's PATH changed during the run ($pathChange): set it right by hand"
             }
         }
         catch { Say "PATH-CHANGED the user's PATH could not be read again: $($_.Exception.Message)" }
