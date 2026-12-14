@@ -63,7 +63,7 @@ tool makes the exchange reliable:
 - [Several repositories on one machine](#several-repositories-on-one-machine)
 - [Testing with a scratch mailbox](#testing-with-a-scratch-mailbox)
 - [Running the reviewer](#running-the-reviewer)
-  - [Without a person](#without-a-person)
+  - [The start script on Windows](#the-start-script-on-windows)
 - [After a restart](#after-a-restart)
 - [Roadmap](#roadmap)
 - [What it does not do](#what-it-does-not-do)
@@ -484,8 +484,7 @@ Run it at the repository's root (or give `--root`). It writes:
 | `AI/Forge.AI.InterCom/requester.md`, `reviewer.md` | What each side does. |
 | `.claude/commands/forge-intercom.watch.md` | The `claude-code` kit: the requester's watch under Claude Code's Monitor. |
 | `AI/Forge.AI.InterCom/codex.md` | The `codex` kit: the reviewer's active turn in Codex CLI. |
-| `start_codex_intercom.bat` | The `codex` kit: the reviewer's start script for Windows (see [Running the reviewer](#running-the-reviewer)), written with CRLF line ends. |
-| `start_codex_intercom_unattended.bat`, `AI/Forge.AI.InterCom/codex-unattended.ps1` | The `codex` kit: the reviewer's start without a person, for Windows: a new Codex session after every stop, and after a usage limit at its reset (see [Without a person](#without-a-person)). The batch file is written with CRLF line ends. |
+| `start_codex_intercom.bat`, `AI/Forge.AI.InterCom/codex-unattended.ps1` | The `codex` kit: the reviewer's start for Windows, without a person: a new Codex session after every stop, and after a usage limit at its reset (see [The start script on Windows](#the-start-script-on-windows)). The batch file is written with CRLF line ends. |
 | `AI/Forge.AI.InterCom/init.json` | The record of what `init` generated, with each file's hash. Commit it with the files. |
 | `<mailbox>/README.md` | What the mailbox folder is; outside the repository. |
 
@@ -699,7 +698,7 @@ it answers or a person says it is back.
 (`autoContinueAtUsageLimit` in `/config`, on by default for a subscription; as the documentation of 2.1.346 says, up
 to three times in a row, and not for `claude -p`). If the computer slept across the reset, the session waits for
 Enter: for a night's work, keep the computer awake. A monitor that expired meanwhile is started again, as at every
-expiry. For the reviewer, see [Without a person](#without-a-person).
+expiry. For the reviewer, see [The start script on Windows](#the-start-script-on-windows).
 
 **The reviewer** (for example a Codex CLI turn): start the inbox in the background, with no end, and read its output
 every few seconds; see [Running the reviewer](#running-the-reviewer).
@@ -777,13 +776,11 @@ manual clock, and no test touches the Documents folder.
 The reviewer is usually an AI CLI's turn (for example Codex CLI) with no background monitor.
 
 **On Windows, the start script.** With the `codex` kit, `init` writes `start_codex_intercom.bat` into the
-repository's root. In one PowerShell call it asks the tool for the mailbox (the `MAILBOX` line of `pending`, run in
-the script's folder; when `pending` fails, it prints the tool's lines and stops) and starts Codex CLI with it, so the
-path never passes through the console's code page; Codex runs in the repository with a restricted sandbox (`--sandbox workspace-write`), the mailbox as an extra writable root (`--add-dir`), no approval prompts, and a
-first instruction to read `AI/Forge.AI.InterCom/codex.md` and start the review watch. Run the tool's `dotnet tool
-restore` before it: the sandbox has no network. The script is written with CRLF line ends; to keep them in git, add
-`*.bat text eol=crlf` to `.gitattributes`. A script you changed (your own options) is `KEPT` by `init --update`. There
-is no script for other systems yet.
+repository's root. Run the tool's `dotnet tool restore` first (Codex's sandbox has no network), then start the script
+and leave it running: it runs the reviewer's turns without a person, and wakes the reviewer after a usage limit (see
+[The start script on Windows](#the-start-script-on-windows)). The script is written with CRLF line ends; to keep them
+in git, add `*.bat text eol=crlf` to `.gitattributes`. A script you changed (your own options) is `KEPT` by
+`init --update`. There is no script for other systems yet.
 
 The turn works like this:
 
@@ -828,17 +825,18 @@ The turn works like this:
 
 The receipt and the reply are always the model's: the inbox only reports requests and sends the progress letters.
 
-### Without a person
+### The start script on Windows
 
 An AI CLI stops when it reaches its usage limit, and does not start again by itself after the reset: at night, the
-reviews stop until someone writes to it. On Windows, with the `codex` kit, `start_codex_intercom_unattended.bat`
-runs the reviewer without a person, in place of the interactive start (`AI/Forge.AI.InterCom/codex-unattended.ps1`
-does the work; run `dotnet tool restore` before it, as for the interactive start):
+reviews would stop until someone writes to it. So `start_codex_intercom.bat` runs the reviewer without a person
+(`AI/Forge.AI.InterCom/codex-unattended.ps1` does the work):
 
-- **Every run is a new Codex session** (`codex exec`), with the interactive start's restricted sandbox and the mailbox
-  as a writable root, and no approval prompts (`-c approval_policy=never`). The state is in the letters, so a new
-  session loses only the conversation: it finds the open requests with `pending`, and its instruction says to go on
-  alone, and to give a late receipt to an open request it had not acknowledged.
+- **Every run is a new Codex session** (`codex exec`) in the repository, with a restricted sandbox
+  (`--sandbox workspace-write`), the mailbox that `pending` names as an extra writable root (`--add-dir`), no approval
+  prompts (`-c approval_policy=never`), and a first instruction to read `AI/Forge.AI.InterCom/codex.md` and start the
+  review watch. The state is in the letters, so a new session loses only the conversation: it finds the open requests
+  with `pending`, and its instruction says to go on alone, and to give a late receipt to an open request it had not
+  acknowledged.
 - **After a usage limit,** it reads the run's session log in Codex's home folder, and wakes the reviewer at the reset of
   the full window plus 10 seconds (`WAKE <time> (<window>)`). When the log does not say which window stopped it, or
   the plan's credits ran out, it tries every 15 minutes, and at that window's reset plus 10 seconds when that comes
@@ -850,7 +848,7 @@ does the work; run `dotnet tool restore` before it, as for the interactive start
   (not a whole number of seconds, or further away than its window is long, a week at most) counts as unknown, and so
   does a window whose use it cannot read.
 - **It owns what it starts:** Codex runs in a Windows job object, so when a run ends, everything the run started ends
-  with it: the inbox, and a build server too. An inbox it did not start (one of an interactive window, say) stops the
+  with it: the inbox, and a build server too. An inbox it did not start (one of a Codex started by hand, say) stops the
   script before its next run, and runs on. When it cannot start at all (a failing `pending`, no Codex on `PATH`), it
   says why and exits with 1.
 - **Its lines:** `MAILBOX`, `RUN <n> <time> log=<path>`, `SESSION <id>`, the agent's messages, `CODEX-ERROR
@@ -861,23 +859,22 @@ does the work; run `dotnet tool restore` before it, as for the interactive start
   reset, it wakes the reviewer within 30 seconds of waking up. It reads Codex's session log, an internal format
   measured on Codex CLI 0.177: after an update of Codex, watch its first `WAKE` line. It needs PowerShell in full
   language mode (the job object is made with `Add-Type`).
-- **To talk to the reviewer,** stop it (Ctrl+C, or close its window: Codex and its inbox end with it), and run
-  `start_codex_intercom.bat`.
 - **Every interval and bound is a parameter,** given after the batch file's name: `-MarginSeconds`, `-RetryMinutes`,
   `-GiveUpHours`, `-SilenceMinutes`, `-FailureLimit`, `-HealthyMinutes`, `-CheckSeconds` and `-KeepDays`.
 
 ## After a restart
 
 The letters stay in the mailbox, and the protocol's state is computed from them, so a restart of the machine or of an
-AI CLI loses nothing; only the two watchers must be started again, the reviewer's first. Open both AI CLIs in the
-repository's main checkout.
+AI CLI loses nothing; only the two watchers must be started again, the reviewer's first, both in the repository's
+main checkout.
 
-1. **The reviewer** (for example a Codex CLI turn; on Windows, `start_codex_intercom.bat` in the repository's root
-   starts one with the right sandbox): ask it to start the review watch for the requester's letters.
-   With the `codex` kit it follows `AI/Forge.AI.InterCom/codex.md`: it checks the local tool, runs `pending`, which
-   finds the requests still open, starts `inbox` in the active turn, and says when its `WATCHING` line names the
-   expected mailbox. If an inbox from before the restart still runs, tell the new turn that nobody reads that one's
-   output: it can then identify the instance and take it over with `inbox --replace`.
+1. **The reviewer:** on Windows, with the `codex` kit, run `start_codex_intercom.bat` in the repository's root; its
+   Codex follows `AI/Forge.AI.InterCom/codex.md`: it checks the local tool, runs `pending`, which finds the requests
+   still open, and starts `inbox`. If an inbox already runs, the script says so (`STOPPED`) and starts nothing: when
+   nobody reads that inbox any more, close the session that started it, and run the script again. Without the
+   `codex` kit, start the reviewer's AI CLI turn (for example Codex CLI) and ask it to start the review watch; if an
+   inbox from before the restart still runs, tell the new turn that nobody reads that one's output: it can then
+   identify the instance and take it over with `inbox --replace`.
 2. **The requester** (for example Claude Code): run `/forge-intercom.watch` (the `claude-code` kit), or ask for the
    watch. It runs `dotnet forge-intercom watch --minutes 30 --replace` under the Monitor and starts it again at every
    expiry; `--replace` takes over a watcher left from before the restart. Its first lines report the reviewer's
@@ -897,8 +894,9 @@ repository's main checkout.
 
 1. **Linux and macOS:** measured and tested; today only Windows is (see [Requirements](#requirements)).
 2. **Waking a closed reviewer turn:** today the reviewer's turn must be running to read its `inbox` (see
-   [Running the reviewer](#running-the-reviewer)); after a usage limit the unattended start wakes it (see
-   [Without a person](#without-a-person)); starting a turn only when a request comes would be a separate integration.
+   [Running the reviewer](#running-the-reviewer)); after a usage limit the start script wakes it (see
+   [The start script on Windows](#the-start-script-on-windows)); starting a turn only when a request comes would be a
+   separate integration.
 
 ## What it does not do
 
