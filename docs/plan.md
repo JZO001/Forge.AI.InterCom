@@ -825,7 +825,7 @@ PowerShell 7, run from a worktree: `pwsh tools/pack.ps1 [-Suffix local.<n>] [-Ou
 8. **Both targets, and the runtime that ran:** steps 6 and 7 run twice: under the newest SDK (the installed tool runs the `net10.0` asset; measured: the resolver recorded `tools/net10.0/any` for the .NET 11 SDK), and under the newest 8.0 SDK, pinned by a scratch `global.json` (the `net8.0` asset, through a real installation, as the README promises from SDK 8). The script reads which dll and which runtime started from the running `inbox` (19.10): the dll's whole path must be the one the scratch resolver selected, and its hash the packed asset's (the reviewer, letter 121); it prints the asset and the runtime. **The roll-forward of chapter 9** is measured on its own: a scratch host with only the newest runtime (copied from the machine's .NET folder, `DOTNET_ROOT` on it, no multi-level lookup) runs the `net8.0` asset's `status`; the README claims only what this shows (the reviewer, letter 118).
 9. **Into the feed, last:** only after every step passed is the package copied into the output folder, under a temporary name no NuGet client reads, and renamed without overwriting; an existing file of the same name stops it (a version number carries one content).
 
-The scratch folders are removed at the end, also after a failure. The script never writes the user's own package folder, CLI home, resolver cache, HTTP cache or Documents (step 5 checks them).
+The scratch folders are removed at the end, also after a failure. The script never writes the user's own package folder, CLI home, resolver cache, HTTP cache, PATH or Documents (step 5 checks them; the PATH since chapter 29).
 
 ### 19.6 The README and `AGENTS.md`
 
@@ -2131,3 +2131,26 @@ Receipt `11` at 07:46:57Z, answer `12` at 07:48:54Z. Verdict: the code may go; n
   and 0.1.2, whose templates wrote only the old `start_codex_intercom.bat`, known under the same path. A record
   of a local 0.1.3 build that names the dropped file would make `InitRecord.Read` refuse the whole update; the
   two-start trials all ran in scratch folders, so no such record is kept, and no compatibility entry is added.
+
+## 29. The pack script leaves the user's PATH as it was (plan, 2026-12-14)
+
+The maintainer found the user's PATH full of entries such as
+`%TEMP%\forge-intercom-pack-<guid>\build\clihome\.dotnet\tools`, and `newest` and `sdk8` beside it: three for every
+run of `tools/pack.ps1`, one for a run that stopped before its installations, each naming a folder the run had
+removed.
+
+- **The cause, measured on SDK 11.0.101:** the script gives every phase a `DOTNET_CLI_HOME` of its own. A CLI home the
+  SDK has not seen is its first use, and on Windows the first use adds `<CLI home>\.dotnet\tools` to the user's PATH
+  in the registry (`HKCU\Environment`), then writes `<version>.toolpath.sentinel` so that it does so once. A fresh
+  CLI home has no sentinel, so every run adds its entries again, and nothing takes them out: the SDK means it as a
+  one-time setup, and the script removed the folders without knowing of the registry. With
+  `DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1`, which the script already set, `dotnet tool list --global` on a fresh CLI home
+  still added the entry; with `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false` it did not, and wrote no tool path sentinel.
+  The SDKs 6, 8, 9, 10 and 11 on the machine name the variable in their `dotnet.dll`.
+- **The change:** every child of the script gets `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false`; step 5 compares the user's
+  PATH at the end with the one at the start, and a change stops the script (`FAILED ISOLATION: the user's PATH changed
+  during the run (added: …)`), so an SDK that adds it another way is seen, not left behind.
+- **Checked:** `tools/pack.ps1 -Suffix local.1231`: `DONE`, its `ISOLATION` line names the PATH, and the user's PATH
+  in the registry was the same string after the run. The mutant without the variable stopped at `ISOLATION`, naming
+  the three entries of its `build`, `newest` and `sdk8` phases, with no package in the output; the script and the
+  user's PATH were restored from copies afterwards.

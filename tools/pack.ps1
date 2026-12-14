@@ -380,9 +380,13 @@ try {
             Set-Env $name $null
         }
     }
+    # A CLI home the SDK has not seen is its first use, and on Windows that adds <CLI home>\.dotnet\tools to the
+    # user's PATH: three entries for every run, left behind when the scratch folder goes.
+    # DOTNET_SKIP_FIRST_TIME_EXPERIENCE does not stop it, DOTNET_ADD_GLOBAL_TOOLS_TO_PATH does (measured on SDK
+    # 11.0.101, 2026-12-14; plan, chapter 29).
     $quiet = @{
         DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1'; DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'
-        DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
+        DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'; DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
     }
     foreach ($pair in $quiet.GetEnumerator()) {
         Set-Env $pair.Key $pair.Value
@@ -397,6 +401,7 @@ try {
     $userStateBefore = Get-UserStateFingerprint $userCliHome $userPackages $userHttpCache
     $documentsMailboxes = Join-Path ([System.Environment]::GetFolderPath('MyDocuments')) $PackageId
     $documentsBefore = Test-Path $documentsMailboxes
+    $userPathBefore = [System.Environment]::GetEnvironmentVariable('Path', 'User')
 
     # 1. Pack.
     # The build has a package folder, a CLI home and an HTTP cache of its own, and writes under the scratch folder
@@ -707,7 +712,14 @@ try {
         Fail ("the user's own package folder, CLI home or HTTP cache changed during the run (another dotnet " +
             'process may have written there: run it again)')
     }
-    Say "ISOLATION the user's package folder, CLI home, resolver cache, HTTP cache and Documents as before the run"
+    $userPathAfter = [System.Environment]::GetEnvironmentVariable('Path', 'User')
+    if ($userPathAfter -cne $userPathBefore) {
+        $entriesBefore = ($userPathBefore ?? '') -split ';'
+        $added = @(($userPathAfter ?? '') -split ';' | Where-Object { $_ -and $_ -notin $entriesBefore })
+        Fail ("the user's PATH changed during the run (added: $($added -join '; '); if another program changed " +
+            'it, run it again)')
+    }
+    Say "ISOLATION the user's package folder, CLI home, resolver cache, HTTP cache, PATH and Documents as before the run"
 
     # 9. Into the feed, last.
     $step = 'FEED'
