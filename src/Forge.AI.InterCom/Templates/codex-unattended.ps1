@@ -91,21 +91,36 @@ function Test-UsageLimit($info) {
     return $null -ne $info.PSObject.Properties['usage_limit_exceeded']
 }
 
-# A window's reset, or null when it is missing, not a time in seconds, or further away than the window is long (plus
-# 10 minutes): such a value is not believed, so the decision falls to WAKE-UNKNOWN and its bounds.
+# The longest window a reset is believed for, in minutes: the weekly one. The log's own window_minutes may shorten the
+# bound, never lengthen it (the reviewer, letter 06).
+$LongestWindow = 10080
+
+function Test-Whole($value) { return $value -is [int] -or $value -is [long] }
+
+function Test-Number($value) {
+    return (Test-Whole $value) -or $value -is [double] -or $value -is [decimal] -or $value -is [single]
+}
+
+# A window's reset, or null when it is missing, not a whole number of seconds, or further away than the window is long
+# (plus 10 minutes), with a window_minutes that is missing (the weekly bound), or a whole number from 1 to the weekly
+# length; anything else is not believed, so the decision falls to WAKE-UNKNOWN and its bounds.
 function Get-Reset($window, [DateTimeOffset] $now) {
     $resets = Get-Field $window 'resets_at'
     $minutes = Get-Field $window 'window_minutes'
-    $length = 10080
-    if ($minutes -is [ValueType] -and [double]$minutes -gt 0) { $length = [double]$minutes }
+    $length = $LongestWindow
+    if ($null -ne $minutes) {
+        if (-not (Test-Whole $minutes) -or $minutes -le 0 -or $minutes -gt $LongestWindow) { return $null }
+        $length = $minutes
+    }
+
+    if (-not (Test-Whole $resets)) { return $null }
     try {
         $reset = [DateTimeOffset]::FromUnixTimeSeconds([long]$resets)
+        if ($reset -gt $now.AddMinutes($length + 10)) { return $null }
+        return $reset
     } catch {
         return $null
     }
-
-    if ($null -eq $resets -or $reset -gt $now.AddMinutes($length + 10)) { return $null }
-    return $reset
 }
 
 function Get-WindowName($window, [string] $key) {
@@ -121,7 +136,7 @@ function Get-WindowName($window, [string] $key) {
 function Get-Decision([string] $logPath, [DateTimeOffset] $now) {
     $retry = $now.AddMinutes($RetryMinutes)
     if (-not $logPath -or -not (Test-Path -LiteralPath $logPath -PathType Leaf)) {
-        return @{ Kind = 'unknown'; WakeAt = $retry; Reason = 'no session log' }
+        return @{ Kind = 'unknown'; WakeAt = $retry; Candidate = $null; Reason = 'no session log' }
     }
 
     $lines = (Read-Shared $logPath).Split([char]10)
@@ -133,33 +148,42 @@ function Get-Decision([string] $logPath, [DateTimeOffset] $now) {
     $reached = Get-Field (Find-Event $lines 'token_count' $null) 'payload', 'rate_limits', 'rate_limit_reached_type'
     $codex = Find-Event $lines 'token_count' 'codex'
     $full = @()
+    $unreadable = $false
     foreach ($key in 'primary', 'secondary') {
         $window = Get-Field $codex 'payload', 'rate_limits', $key
         $used = Get-Field $window 'used_percent'
-        if ($null -ne $used -and [double]$used -ge 100) {
+        if ($null -eq $used) { continue }
+        if (-not (Test-Number $used)) {
+            $unreadable = $true
+        } elseif ([double]$used -ge 100) {
             $full += @{ Name = (Get-WindowName $window $key); Reset = (Get-Reset $window $now) }
         }
     }
 
+    # The candidate: the later reset among the full windows, plus the margin, when it is believed and still ahead.
     $future = @($full | Where-Object { $null -ne $_.Reset -and $_.Reset -gt $now })
-    $wake = $retry
+    $candidate = $null
     if ($future.Count -gt 0) {
         $latest = ($future | ForEach-Object { $_.Reset } | Sort-Object | Select-Object -Last 1)
-        $wake = $latest.AddSeconds($MarginSeconds)
+        $candidate = $latest.AddSeconds($MarginSeconds)
     }
 
     $reason = $null
     if ($null -ne $reached) { $reason = 'reached ' + $reached }
     elseif ($null -eq $codex) { $reason = 'no codex entry' }
+    elseif ($unreadable) { $reason = 'a window that cannot be read' }
     elseif ($full.Count -eq 0) { $reason = 'no window at 100 percent' }
     elseif ($future.Count -eq 0) { $reason = 'reset past, missing or out of range' }
 
     if ($null -eq $reason) {
         $names = ($future | ForEach-Object { $_.Name }) -join ', '
-        return @{ Kind = 'clear'; WakeAt = $wake; Windows = $names }
+        return @{ Kind = 'clear'; WakeAt = $candidate; Windows = $names }
     }
 
-    return @{ Kind = 'unknown'; WakeAt = $wake; Reason = $reason }
+    # Unknown: the candidate is a try time at most, so the earlier of it and the regular try (the reviewer, letter 06).
+    $wake = $retry
+    if ($null -ne $candidate -and $candidate -lt $retry) { $wake = $candidate }
+    return @{ Kind = 'unknown'; WakeAt = $wake; Candidate = $candidate; Reason = $reason }
 }
 
 function Format-Decision($decision) {
@@ -546,6 +570,7 @@ $repository = Split-Path -Leaf $Workspace
 $run = 0
 $failures = 0
 $unknownSince = $null
+$unknownCandidate = $null
 $after = $null
 while ($true) {
     $pending = Invoke-Pending
@@ -622,9 +647,30 @@ while ($true) {
     $failures = 0
     if ($decision.Kind -eq 'clear') {
         $unknownSince = $null
-    } elseif ($null -eq $unknownSince) {
+        $unknownCandidate = $null
+        Write-Report (Format-Decision $decision)
+        Wait-Until $decision.WakeAt
+        $after = 'limit'
+        continue
+    }
+
+    # Unknown: the row's deadline is GiveUpHours after its first end; a candidate reset seen in the row stays a try
+    # time while it is ahead, so a try falls on it when it comes before the regular one.
+    if ($null -eq $unknownSince) {
         $unknownSince = $ended
-    } elseif (($ended - $unknownSince).TotalHours -ge $GiveUpHours) {
+        $unknownCandidate = $null
+    }
+
+    $deadline = $unknownSince.AddHours($GiveUpHours)
+    if ($null -ne $decision.Candidate) { $unknownCandidate = $decision.Candidate }
+    if ($null -ne $unknownCandidate -and $unknownCandidate -gt $ended -and $unknownCandidate -lt $decision.WakeAt) {
+        $decision.WakeAt = $unknownCandidate
+    }
+
+    if ($decision.WakeAt -ge $deadline) {
+        Write-Report ('WAKE-UNKNOWN ' + (Format-Utc $deadline) + ' ' + $decision.Reason + ': the last ' +
+            $GiveUpHours + ' hours end first')
+        Wait-Until $deadline
         Stop-Script ('limit without a known reset for ' + $GiveUpHours + ' hours') @()
     }
 

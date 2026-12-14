@@ -841,12 +841,13 @@ does the work; run `dotnet tool restore` before it, as for the interactive start
   alone, and to give a late receipt to an open request it had not acknowledged.
 - **After a usage limit,** it reads the run's session log in Codex's home folder, and wakes the reviewer at the reset of
   the full window plus 10 seconds (`WAKE <time> (<window>)`). When the log does not say which window stopped it, or
-  the plan's credits ran out, it tries at that window's reset if it knows one, else in 15 minutes, then every 15
-  minutes, for at most 12 hours (`WAKE-UNKNOWN <time> <reason>`).
+  the plan's credits ran out, it tries every 15 minutes, and at that window's reset plus 10 seconds when that comes
+  sooner; 12 hours after the first such stop it gives up (`WAKE-UNKNOWN <time> <reason>`, then `STOPPED`).
 - **After any other end,** it starts a new session at once. A run that ends within an hour of its start is a failure,
   and so is one with no event for 15 minutes, which it cuts; from the second failure in a row it waits 15 minutes
   before the next run, and five failures in a row stop it (`STOPPED`, exit code 2). A reset time it does not believe
-  (further away than its window is long) counts as unknown.
+  (not a whole number of seconds, or further away than its window is long, a week at most) counts as unknown, and so
+  does a window whose use it cannot read.
 - **It owns what it starts:** Codex runs in a Windows job object, so when a run ends, everything the run started ends
   with it: the inbox, and a build server too. An inbox it did not start (one of an interactive window, say) stops the
   script before its next run, and runs on. When it cannot start at all (a failing `pending`, no Codex on `PATH`), it
