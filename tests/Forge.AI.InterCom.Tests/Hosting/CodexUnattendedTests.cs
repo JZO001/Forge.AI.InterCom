@@ -39,12 +39,21 @@ public sealed class CodexUnattendedTests : IDisposable
         script.ShouldContain("[int] $FailureLimit = 5");
         script.ShouldContain("[int] $MarginSeconds = 10");
         script.ShouldContain("[double] $GiveUpHours = 12");
+        script.ShouldContain("$LongestWindow = 10080");
+        script.ShouldContain("(Get-UtcNow) -ge $unknownSince.AddHours($GiveUpHours)",
+            customMessage: "a wait that ends late still stops at the deadline");
         script.ShouldNotContain("`", Case.Sensitive, "no backtick: the template guards read spans between them");
         script.ShouldAllBe(letter => letter < 0x80, "Windows PowerShell 5.1 reads a file without a BOM as ANSI");
     }
 
     [WindowsOnlyTheory]
-    [InlineData("codex-measured-0.177.3", "WAKE-UNKNOWN 2026-12-13T13:03:30Z reached workspace_member_credits_depleted")]
+    [InlineData("codex-measured-0.177.3", "WAKE-UNKNOWN 2026-12-13T12:15:00Z reached workspace_member_credits_depleted")]
+    [InlineData("codex-credits-soon", "WAKE-UNKNOWN 2026-12-13T12:05:10Z reached workspace_member_credits_depleted")]
+    [InlineData("codex-window-huge", "WAKE-UNKNOWN 2026-12-13T12:15:00Z reset past, missing or out of range")]
+    [InlineData("codex-window-long-2100", "WAKE-UNKNOWN 2026-12-13T12:15:00Z reset past, missing or out of range")]
+    [InlineData("codex-used-unknown", "WAKE-UNKNOWN 2026-12-13T12:15:00Z a window that cannot be read")]
+    [InlineData("codex-no-window-length", "WAKE 2026-12-13T13:03:30Z (primary)")]
+    [InlineData("codex-no-window-length-far", "WAKE-UNKNOWN 2026-12-13T12:15:00Z reset past, missing or out of range")]
     [InlineData("codex-clear-5-hour", "WAKE 2026-12-13T13:03:30Z (5-hour)")]
     [InlineData("codex-weekly", "WAKE 2026-12-19T14:51:27Z (weekly)")]
     [InlineData("codex-both-windows", "WAKE 2026-12-19T14:51:27Z (5-hour, weekly)")]

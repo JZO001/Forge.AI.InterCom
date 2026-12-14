@@ -2043,3 +2043,52 @@ review, at `fe92a6f`. Verdict: both required points closed, and no second look n
   as a first try time, through `Get-Reset`, from the newest `codex` entry of a session log written within the window's
   length, with a bounded scan, and the line stays `WAKE-UNKNOWN` with its bound; another login under the same
   `CODEX_HOME` is a risk to weigh.
+
+### 27.15 The reviewer's answer to the follow-up (letters 05–06, 2026-12-14), and the fix
+
+The maintainer woke the reviewer in the morning: its late receipt (`05`) came at 07:06Z, its answer (`06`) at
+07:09:13Z, after the merge. Verdict: the live trial accepted; the reset's bound could still be overridden from the
+same log, to be fixed before a release. Reproduced on `main` before the fix, all three: a `window_minutes` of
+10 000 000 000 ended the script with exit code 1 (`AddMinutes` ran outside the `try`); one of 100 000 000 believed a
+reset in 2100 (`WAKE 2100-01-01T00:00:10Z (100000000-minute)`); a `used_percent` of `"unknown"` ended it with exit
+code 1. Taken, all of it:
+
+- **Required:** the bound is the code's: a reset is believed only when it is a whole number of seconds, within its
+  window's length plus 10 minutes, where the length is the log's `window_minutes` only when that is a whole number
+  from 1 to 10080 (the weekly length), the weekly length when it is missing, and nothing else (`$LongestWindow`); the
+  comparison runs inside the `try`. A `used_percent` that is not a number gives `WAKE-UNKNOWN … a window that cannot
+  be read`. Fixtures: the three probes, a missing `window_minutes` with a reset within the week (believed) and eight
+  days away (not).
+- **Suggested:** the wait of an unknown limit stops at its deadline. The try is the earlier of the regular one
+  (`-RetryMinutes`) and the candidate reset (a full window's believed reset plus the margin); a candidate seen in the
+  row stays a try time while it is ahead, so a later try falls on it; when the next try would come at or after the
+  deadline (12 hours after the row's first end), the script says `WAKE-UNKNOWN <deadline> …: the last 12 hours end
+  first`, waits until then, and stops. The measured stop of 27.1 now tries at 12:15 rather than at the 13:03:30 reset,
+  then again until the reset, and on it.
+- **Her answer on the other sessions' resets:** keep the run's own log; if it comes later, a reset the script saw in
+  its own runs, kept for a bounded time, as a try time only.
+- **Found in the trial:** under strict mode, a hashtable's missing key read with a dot throws
+  (`PropertyNotFoundStrict`); the `no session log` decision had no `Candidate`, and the loop ended there (S8). It has
+  one now. `-Classify` does not reach the loop, so only the trial with real processes showed it.
+- **Checked:** 497 tests on `net8.0` and `net10.0`, the fixtures under PowerShell 7 too; mutants caught: no weekly
+  bound on `window_minutes` (1 test fails), `used_percent` not checked (1), the candidate always taken (1); the local
+  Sonar check; the stub trial S1, S3–S10 again, and S2b (a no-clear-reset row: the first try the regular one at
+  +15.7 s, a try on the candidate at +19.0 s against +17.9 s, `STOPPED` 72.5 s after the first end for a 72-second
+  bound, no run after it) and S11 (a candidate an hour away: one run, `STOPPED` at the 36-second deadline, 36.4 s).
+
+### 27.16 The second follow-up (letters 07–09, 2026-12-14), and a deadline after a sleep
+
+The second follow-up (`07`, 07:20:02Z) went to the reviewer, with the gate open after its answer `06`: receipt `08` at
+07:20:25Z, answer `09` at 07:21:53Z. Verdict: the required point of `06` is closed. The reviewer ran the three probes'
+fixtures under Windows PowerShell 5.1 and PowerShell 7, both with exit code 0 and the expected `WAKE-UNKNOWN` line,
+and agreed to keep the candidate reset to the run's own log. It was the second follow-up of this change, and its
+answer has no required point, so no other is due.
+
+- **Suggested, taken:** a wait that ends late, after a sleep of the machine or a jump of the clock, still let the loop
+  start one more run after the deadline of a row without a known reset: the deadline was weighed against the planned
+  try, not against the time the wait ended. The loop now checks it again before every run, after `pending`, and stops
+  (`STOPPED limit without a known reset for <hours> hours`) with no run. The text test pins the check.
+- **Checked:** 497 tests on `net8.0` and `net10.0`; the local Sonar check; `tools/pack.ps1` (`local.1227`). A new stub
+  trial, S12: the script suspended (`NtSuspendProcess`) for 45 s right after its first `WAKE-UNKNOWN`, past a
+  36-second deadline. Before the fix it started `RUN 2` on its resume; with it, `STOPPED` 0.9 s after the resume, one
+  run only. S1, S2b and S3–S11 pass again; the old S2 stays out (27.15).
