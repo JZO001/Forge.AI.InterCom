@@ -2023,3 +2023,23 @@ and reply in one line) was sent at 23:08:01Z; nobody was at the machine.
   own session had the 5-hour window at 100 % with `resets_at` 23:48:43Z); taking it as a first try time, as the
   reviewer allowed in letter 03 ("at most a try time"), would have woken it 10 seconds after the reset. It reads other
   sessions' logs, so it is left for the maintainer to decide.
+
+### 27.14 The follow-up (letter 04, 2026-12-13T23:57:38Z)
+
+The maintainer had said to try the reviewer again for code reviews after 23:50Z. Letter 04 got no receipt
+(`NO-RECEIPT` at 23:59:38Z): the reviewer's interactive window did not wake after its reset, as 27.1 measured; the
+reviewer's inbox ran on with nobody reading it. The follow-up went to the fallback reviewer, which had given the code
+review, at `fe92a6f`. Verdict: both required points closed, and no second look needed.
+
+- **The reset's range:** closed. Its probes, under Windows PowerShell 5.1 and PowerShell 7: the two fixtures and its
+  earlier probes give `WAKE-UNKNOWN … reset past, missing or out of range`; a reset at now plus 5 hours 10 minutes is
+  still believed, one second later it is not; a string, `null` or a negative `resets_at` give `WAKE-UNKNOWN` with no
+  exception; a window without `window_minutes` is bounded by the weekly length.
+- **The live run:** closed (27.13). Its caveat, accepted: the live run used the script of `a6f53eb`; the later changes
+  are covered by the fixtures and the stub trial, and none of them touches the start contract or the job.
+- **Nothing broken, nothing found late.**
+- **On the last known reset from other sessions' logs** (27.13): not in this slice; `-RetryMinutes 5` already brings
+  the worst case to 5 minutes, at about 144 refusals of a second in 12 hours instead of 48. If it is built later: only
+  as a first try time, through `Get-Reset`, from the newest `codex` entry of a session log written within the window's
+  length, with a bounded scan, and the line stays `WAKE-UNKNOWN` with its bound; another login under the same
+  `CODEX_HOME` is a risk to weigh.
