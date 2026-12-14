@@ -2137,7 +2137,7 @@ Receipt `11` at 07:46:57Z, answer `12` at 07:48:54Z. Verdict: the code may go; n
 The maintainer found the user's PATH full of entries such as
 `%TEMP%\forge-intercom-pack-<guid>\build\clihome\.dotnet\tools`, and `newest` and `sdk8` beside it: three for every
 run of `tools/pack.ps1`, one for a run that stopped before its installations, each naming a folder the run had
-removed.
+removed. They were no longer in the registry when the cause was measured.
 
 - **The cause, measured on SDK 11.0.101:** the script gives every phase a `DOTNET_CLI_HOME` of its own. A CLI home the
   SDK has not seen is its first use, and on Windows the first use adds `<CLI home>\.dotnet\tools` to the user's PATH
@@ -2154,3 +2154,24 @@ removed.
   in the registry was the same string after the run. The mutant without the variable stopped at `ISOLATION`, naming
   the three entries of its `build`, `newest` and `sdk8` phases, with no package in the output; the script and the
   user's PATH were restored from copies afterwards.
+
+### 29.1 The fallback reviewer's code review (2026-12-14)
+
+The reviewer was away by the maintainer's word, so the fallback reviewer read `71e8a80`. Verdict: it may go, with one
+fix. Taken:
+
+- **Required:** the new `ISOLATION` line was 121 characters long; it is wrapped. The length check that missed it
+  counted the line end of a CRLF file: measure with the `\r` taken out.
+- **Suggested, taken:** the PATH is compared as the registry holds it, unexpanded, with its kind (`Get-UserPath`):
+  expanded, it read the script's own environment, which the script changes on the way, so a `%DOTNET_ROOT%` in the
+  PATH would have been a false alarm, and an SDK writing the PATH back expanded would have gone unseen. A run that
+  stops before step 5 says what changed in a `PATH-CHANGED` line of its own, after its `FAILED` line. The message says
+  that what the run added stays in the registry, to be taken out by hand; the script does not write it back, since that
+  would undo a change another program made meanwhile. A change that adds nothing names what was removed, or says that
+  only the order, the case or the kind changed. The script's help names the PATH among what it only reads.
+- **Not taken:** the same comparison after each target's installation: the final one is enough to stop a release.
+
+**Checked:** `local.1233`: `DONE`, the registry's PATH the same string after the run. Mutants without the switch: a
+full run stopped at `ISOLATION`, naming the three entries, with no `PATH-CHANGED` line besides; a run stopped at `NAMES`
+(the forbidden word list set to a word the package carries) printed `PATH-CHANGED` with its `build` entry. The PATH and
+the script were restored from copies after each.
