@@ -2075,3 +2075,20 @@ code 1. Taken, all of it:
   Sonar check; the stub trial S1, S3–S10 again, and S2b (a no-clear-reset row: the first try the regular one at
   +15.7 s, a try on the candidate at +19.0 s against +17.9 s, `STOPPED` 72.5 s after the first end for a 72-second
   bound, no run after it) and S11 (a candidate an hour away: one run, `STOPPED` at the 36-second deadline, 36.4 s).
+
+### 27.16 The second follow-up (letters 07–09, 2026-12-14), and a deadline after a sleep
+
+The second follow-up (`07`, 07:20:02Z) went to the reviewer, with the gate open after its answer `06`: receipt `08` at
+07:20:25Z, answer `09` at 07:21:53Z. Verdict: the required point of `06` is closed. The reviewer ran the three probes'
+fixtures under Windows PowerShell 5.1 and PowerShell 7, both with exit code 0 and the expected `WAKE-UNKNOWN` line,
+and agreed to keep the candidate reset to the run's own log. It was the second follow-up of this change, and its
+answer has no required point, so no other is due.
+
+- **Suggested, taken:** a wait that ends late, after a sleep of the machine or a jump of the clock, still let the loop
+  start one more run after the deadline of a row without a known reset: the deadline was weighed against the planned
+  try, not against the time the wait ended. The loop now checks it again before every run, after `pending`, and stops
+  (`STOPPED limit without a known reset for <hours> hours`) with no run. The text test pins the check.
+- **Checked:** 497 tests on `net8.0` and `net10.0`; the local Sonar check; `tools/pack.ps1` (`local.1227`). A new stub
+  trial, S12: the script suspended (`NtSuspendProcess`) for 45 s right after its first `WAKE-UNKNOWN`, past a
+  36-second deadline. Before the fix it started `RUN 2` on its resume; with it, `STOPPED` 0.9 s after the resume, one
+  run only. S1, S2b and S3–S11 pass again; the old S2 stays out (27.15).

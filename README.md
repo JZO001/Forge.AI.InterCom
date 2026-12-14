@@ -842,7 +842,8 @@ does the work; run `dotnet tool restore` before it, as for the interactive start
 - **After a usage limit,** it reads the run's session log in Codex's home folder, and wakes the reviewer at the reset of
   the full window plus 10 seconds (`WAKE <time> (<window>)`). When the log does not say which window stopped it, or
   the plan's credits ran out, it tries every 15 minutes, and at that window's reset plus 10 seconds when that comes
-  sooner; 12 hours after the first such stop it gives up (`WAKE-UNKNOWN <time> <reason>`, then `STOPPED`).
+  sooner; 12 hours after the first such stop it gives up (`WAKE-UNKNOWN <time> <reason>`, then `STOPPED`), and when
+  a sleep of the machine carried it past that time, it stops before the next run.
 - **After any other end,** it starts a new session at once. A run that ends within an hour of its start is a failure,
   and so is one with no event for 15 minutes, which it cuts; from the second failure in a row it waits 15 minutes
   before the next run, and five failures in a row stop it (`STOPPED`, exit code 2). A reset time it does not believe

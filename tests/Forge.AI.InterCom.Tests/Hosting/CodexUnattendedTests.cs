@@ -40,6 +40,8 @@ public sealed class CodexUnattendedTests : IDisposable
         script.ShouldContain("[int] $MarginSeconds = 10");
         script.ShouldContain("[double] $GiveUpHours = 12");
         script.ShouldContain("$LongestWindow = 10080");
+        script.ShouldContain("(Get-UtcNow) -ge $unknownSince.AddHours($GiveUpHours)",
+            customMessage: "a wait that ends late still stops at the deadline");
         script.ShouldNotContain("`", Case.Sensitive, "no backtick: the template guards read spans between them");
         script.ShouldAllBe(letter => letter < 0x80, "Windows PowerShell 5.1 reads a file without a BOM as ANSI");
     }

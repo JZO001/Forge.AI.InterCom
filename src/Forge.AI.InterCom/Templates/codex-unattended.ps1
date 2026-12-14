@@ -587,6 +587,12 @@ while ($true) {
         Stop-Script 'an inbox runs that this script did not start; it runs on' $pending.Lines
     }
 
+    # A wait can end late, after a sleep of the machine or a jump of the clock: the deadline of a row without a
+    # known reset is checked again before the next run (plan, 27.16).
+    if ($null -ne $unknownSince -and (Get-UtcNow) -ge $unknownSince.AddHours($GiveUpHours)) {
+        Stop-Script ('limit without a known reset for ' + $GiveUpHours + ' hours') @()
+    }
+
     $script:Mailbox = $pending.Mailbox
     if ($run -eq 0) { Write-Report $pending.MailboxLine }
     $run++
