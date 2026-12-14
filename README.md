@@ -865,15 +865,16 @@ reviews would stop until someone writes to it. So `start_codex_intercom.bat` run
 ## After a restart
 
 The letters stay in the mailbox, and the protocol's state is computed from them, so a restart of the machine or of an
-AI CLI loses nothing; only the two watchers must be started again, the reviewer's first. Open both AI CLIs in the
-repository's main checkout.
+AI CLI loses nothing; only the two watchers must be started again, the reviewer's first, both in the repository's
+main checkout.
 
 1. **The reviewer:** on Windows, with the `codex` kit, run `start_codex_intercom.bat` in the repository's root; its
    Codex follows `AI/Forge.AI.InterCom/codex.md`: it checks the local tool, runs `pending`, which finds the requests
-   still open, and starts `inbox`. Otherwise start the reviewer's AI CLI turn (for example Codex CLI) and ask it to
-   start the review watch for the requester's letters. If an inbox from before the restart still runs, tell the new
-   turn that nobody reads that one's output: it can then identify the instance and take it over with
-   `inbox --replace`.
+   still open, and starts `inbox`. If an inbox already runs, the script says so (`STOPPED`) and starts nothing: when
+   nobody reads that inbox any more, close the session that started it, and run the script again. Without the
+   `codex` kit, start the reviewer's AI CLI turn (for example Codex CLI) and ask it to start the review watch; if an
+   inbox from before the restart still runs, tell the new turn that nobody reads that one's output: it can then
+   identify the instance and take it over with `inbox --replace`.
 2. **The requester** (for example Claude Code): run `/forge-intercom.watch` (the `claude-code` kit), or ask for the
    watch. It runs `dotnet forge-intercom watch --minutes 30 --replace` under the Monitor and starts it again at every
    expiry; `--replace` takes over a watcher left from before the restart. Its first lines report the reviewer's

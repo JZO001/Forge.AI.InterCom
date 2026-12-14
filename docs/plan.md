@@ -2115,3 +2115,19 @@ knowledge the person would have to keep (which one, and when), and nobody will.
   `tools/pack.ps1` (`local.1228`). `init --update` of the built tool, as a real process, on a copy of this
   repository's kit of 0.1.2: `UPDATED start_codex_intercom.bat`, equal to the template afterwards, and
   `WROTE AI/Forge.AI.InterCom/codex-unattended.ps1`. The stub trial S1 passes through the renamed batch file.
+
+### 28.1 The reviewer's code review (letters 10–12, 2026-12-14)
+
+Receipt `11` at 07:46:57Z, answer `12` at 07:48:54Z. Verdict: the code may go; no required point.
+
+- **Suggested, taken:** "After a restart" still read as if Codex were opened by hand before the script ("Open both
+  AI CLIs"), and its advice on an old inbox ("tell the new turn") fits only a turn started by hand: the script stops
+  after its first `pending` when an inbox runs, and starts no turn. The section now starts both watchers in the main
+  checkout, and says that the script stops then: when nobody reads that inbox any more, close the session that
+  started it, and run the script again; the advice on `inbox --replace` stays for a turn started by hand. Only the
+  README and this plan changed, so the tests did not run again.
+- **Its answers:** `codex.md` names neither batch file, and the release notes name the files that stay. Dropping
+  `start_codex_intercom_unattended.bat` from `KnownPaths` is safe for the published path: nuget.org has 0.1.0, 0.1.1
+  and 0.1.2, whose templates wrote only the old `start_codex_intercom.bat`, known under the same path. A record
+  of a local 0.1.3 build that names the dropped file would make `InitRecord.Read` refuse the whole update; the
+  two-start trials all ran in scratch folders, so no such record is kept, and no compatibility entry is added.
