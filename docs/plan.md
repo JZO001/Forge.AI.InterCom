@@ -2092,3 +2092,26 @@ answer has no required point, so no other is due.
   trial, S12: the script suspended (`NtSuspendProcess`) for 45 s right after its first `WAKE-UNKNOWN`, past a
   36-second deadline. Before the fix it started `RUN 2` on its resume; with it, `STOPPED` 0.9 s after the resume, one
   run only. S1, S2b and S3–S11 pass again; the old S2 stays out (27.15).
+
+## 28. One start script (plan, 2026-12-14)
+
+The maintainer decided (2026-12-14) that the `codex` kit has one start script: the start without a person of
+chapter 27 takes the name `start_codex_intercom.bat`, and the interactive start goes. The reason: a second start is
+knowledge the person would have to keep (which one, and when), and nobody will.
+
+- **The templates:** `start_codex_intercom.bat` is the batch file of chapter 27, which runs
+  `AI/Forge.AI.InterCom/codex-unattended.ps1`; `start_codex_intercom_unattended.bat` is gone, from
+  `GeneratedFiles.KnownPaths` too, since no published version wrote it (0.1.3 was never published), so no record names
+  it. The script keeps its name: the person does not run it.
+- **In a repository that uses the tool:** `init --update` rewrites the interactive `start_codex_intercom.bat` of an
+  earlier version (`UPDATED`), unless it was changed by hand (`KEPT`, named), and writes the script (`WROTE`).
+- **What the person gives up:** the start script's interactive window. Codex CLI started by hand still works, and its
+  inbox stops the start script before its next run (27.3), so the two never run at once unseen.
+- **The README:** one row in `init`'s table; the start script's paragraph in "Running the reviewer" points to "The
+  start script on Windows" (until now "Without a person"); "After a restart" starts the reviewer with it; the advice to
+  stop it to talk to the reviewer is out. The release notes say that the interactive start is gone.
+- **Checked:** 492 tests on `net8.0` and `net10.0`, five fewer than before: the two `init` tests of the two start
+  scripts are one, and four template theories run over eight templates rather than nine. The local Sonar check;
+  `tools/pack.ps1` (`local.1228`). `init --update` of the built tool, as a real process, on a copy of this
+  repository's kit of 0.1.2: `UPDATED start_codex_intercom.bat`, equal to the template afterwards, and
+  `WROTE AI/Forge.AI.InterCom/codex-unattended.ps1`. The stub trial S1 passes through the renamed batch file.

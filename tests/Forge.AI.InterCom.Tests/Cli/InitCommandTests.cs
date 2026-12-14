@@ -19,11 +19,10 @@ public sealed class InitCommandTests : IDisposable
     private const string Watch = ".claude/commands/forge-intercom.watch.md";
     private const string Start = "start_codex_intercom.bat";
     private const string Unattended = "AI/Forge.AI.InterCom/codex-unattended.ps1";
-    private const string UnattendedStart = "start_codex_intercom_unattended.bat";
     private const string Record = "AI/Forge.AI.InterCom/init.json";
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
     private static readonly string[] Generated =
-        [Watch, Unattended, Codex, Protocol, Requester, Reviewer, Start, UnattendedStart];
+        [Watch, Unattended, Codex, Protocol, Requester, Reviewer, Start];
     private readonly TempFolder _temp = new();
     private readonly string _repo;
     private readonly string _box;
@@ -75,7 +74,7 @@ public sealed class InitCommandTests : IDisposable
             "`AI/Forge.AI.InterCom/requester.md` and follow it; `/forge-intercom.watch` runs the watch.",
             "ADD-LINE AGENTS.md: Before starting or resuming the review watch for Requester's letters, read " +
             "`AI/Forge.AI.InterCom/codex.md` and follow its active-turn workflow.",
-            "INIT done: 8 written, 0 updated, 0 unchanged, 0 kept, 0 removed",
+            "INIT done: 7 written, 0 updated, 0 unchanged, 0 kept, 0 removed",
         ]);
 
         var settings = JsonNode.Parse(Read("forge-intercom.json"))!;
@@ -170,7 +169,7 @@ public sealed class InitCommandTests : IDisposable
         Starting(lines, "UNCHANGED ").ShouldBe(
             [.. Generated.Select(path => $"UNCHANGED {path}"), $"UNCHANGED {Readme}"]);
         lines.ShouldContain($"SETTINGS {Path.Combine(_repo, "forge-intercom.json")} unchanged");
-        lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 8 unchanged, 0 kept, 0 removed");
+        lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 7 unchanged, 0 kept, 0 removed");
     }
 
     [Fact]
@@ -211,7 +210,7 @@ public sealed class InitCommandTests : IDisposable
         var (code, lines) = await Init("--update");
 
         code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
-        lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 8 unchanged, 0 kept, 0 removed");
+        lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 7 unchanged, 0 kept, 0 removed");
         File.ReadAllBytes(RepoPath(Record)).ShouldBe(before);
     }
 
@@ -239,7 +238,7 @@ public sealed class InitCommandTests : IDisposable
 
         var record = JsonNode.Parse(Read(Record))!;
         record["next"].ShouldBeNull();
-        record["files"]!.AsObject().Count.ShouldBe(8);
+        record["files"]!.AsObject().Count.ShouldBe(7);
     }
 
     [Fact]
@@ -255,7 +254,7 @@ public sealed class InitCommandTests : IDisposable
         var (code, lines) = await Init("--update");
 
         code.ShouldBe(ExitCodes.Done, string.Join('\n', lines));
-        Starting(lines, "UNCHANGED ").Length.ShouldBe(9);
+        Starting(lines, "UNCHANGED ").Length.ShouldBe(8);
         JsonNode.Parse(Read(Record))!["next"].ShouldBeNull();
     }
 
@@ -358,7 +357,7 @@ public sealed class InitCommandTests : IDisposable
         lines.ShouldContain($"WROTE {Watch}");
         lines.ShouldContain($"UNCHANGED {Protocol}");
         JsonNode.Parse(Read(Record))!["next"].ShouldBeNull();
-        JsonNode.Parse(Read(Record))!["files"]!.AsObject().Count.ShouldBe(8);
+        JsonNode.Parse(Read(Record))!["files"]!.AsObject().Count.ShouldBe(7);
     }
 
     [Fact]
@@ -492,7 +491,7 @@ public sealed class InitCommandTests : IDisposable
         results.Select(result => result.ExitCode).Order().ShouldBe([ExitCodes.Done, ExitCodes.WrongCall]);
         results.Single(result => result.ExitCode == ExitCodes.WrongCall).Lines.Single()
             .ShouldBe($"ERROR {_repo} is initialised already: run init --update.");
-        (await Init("--update")).Lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 8 unchanged, 0 kept, 0 removed");
+        (await Init("--update")).Lines[^1].ShouldBe("INIT done: 0 written, 0 updated, 7 unchanged, 0 kept, 0 removed");
     }
 
     [Fact]
@@ -650,7 +649,7 @@ public sealed class InitCommandTests : IDisposable
         var (code, lines) = await Init();
 
         code.ShouldBe(ExitCodes.Unusable);
-        lines[^1].ShouldStartWith("ERROR init stopped after 3 of 8 changes:");
+        lines[^1].ShouldStartWith("ERROR init stopped after 3 of 7 changes:");
         lines[^1].ShouldEndWith("Run init --update to finish it.");
     }
 
@@ -673,7 +672,7 @@ public sealed class InitCommandTests : IDisposable
 
         code.ShouldBe(ExitCodes.Unusable);
         lines.ShouldContain($"KEPT {Codex}: changed while init ran; run init --update again");
-        lines[^1].ShouldStartWith("ERROR init stopped after 2 of 8 changes:");
+        lines[^1].ShouldStartWith("ERROR init stopped after 2 of 7 changes:");
     }
 
     [Fact]
@@ -978,22 +977,24 @@ public sealed class InitCommandTests : IDisposable
         bytes.Select((value, index) => value == (byte)'\n' && (index == 0 || bytes[index - 1] != (byte)'\r')).Any(x => x);
 
     [Fact]
-    public async Task TheCodexKit_ShouldWriteTheStartScriptWithCrlfAndRecordIt()
+    public async Task TheCodexKit_ShouldWriteTheStartScriptWithCrlfAndItsScript_AndRecordThem()
     {
         await InitializedAsync();
 
-        var bytes = RawBytes(Start);
-        HasLoneLf(bytes).ShouldBeFalse("cmd.exe reads a batch file with LF line ends unreliably (plan, 22.10)");
-        bytes.ShouldAllBe(value => value < 0x80, "the script is ASCII: cmd.exe reads it in the active code page");
+        var start = RawBytes(Start);
+        HasLoneLf(start).ShouldBeFalse("cmd.exe reads a batch file with LF line ends unreliably (plan, 22.10)");
+        start.ShouldAllBe(value => value < 0x80, "the script is ASCII: cmd.exe reads it in the active code page");
         var text = Read(Start);
         text.ShouldNotContain("{{");
-        text.ShouldContain("dotnet forge-intercom pending");
-        text.ShouldContain("Read AI/Forge.AI.InterCom/codex.md");
-        text.ShouldContain("$code = $LASTEXITCODE");
-        text.ShouldContain("--sandbox workspace-write");
-        text.ShouldContain("--add-dir $mailbox");
+        text.ShouldContain("-ExecutionPolicy Bypass -File \"%~dp0AI\\Forge.AI.InterCom\\codex-unattended.ps1\" %*");
         text.ShouldNotContain("for /f", Case.Insensitive, "no path may pass through the console's code page");
-        JsonNode.Parse(Read(Record))!["files"]![Start]!.GetValue<string>().ShouldBe(GeneratedFiles.Hash(text));
+        var script = RawBytes(Unattended);
+        script.ShouldAllBe(value => value < 0x80, "Windows PowerShell 5.1 reads a file without a BOM as ANSI");
+        script.ShouldNotContain((byte)'\r', "only a batch file is written with CRLF");
+        Read(Unattended).ShouldContain("Start it with start_codex_intercom.bat in the repository's root.");
+        var record = JsonNode.Parse(Read(Record))!["files"]!;
+        record[Start]!.GetValue<string>().ShouldBe(GeneratedFiles.Hash(text));
+        record[Unattended]!.GetValue<string>().ShouldBe(GeneratedFiles.Hash(Read(Unattended)));
     }
 
     [Fact]
@@ -1002,26 +1003,7 @@ public sealed class InitCommandTests : IDisposable
         await InitializedAsync("--reviewer-kit", "none");
 
         File.Exists(RepoPath(Start)).ShouldBeFalse();
-        File.Exists(RepoPath(UnattendedStart)).ShouldBeFalse();
         File.Exists(RepoPath(Unattended)).ShouldBeFalse();
-    }
-
-    [Fact]
-    public async Task TheCodexKit_ShouldWriteTheUnattendedStartAndItsScript_AndRecordThem()
-    {
-        await InitializedAsync();
-
-        var start = RawBytes(UnattendedStart);
-        HasLoneLf(start).ShouldBeFalse("cmd.exe reads a batch file with LF line ends unreliably (plan, 22.10)");
-        start.ShouldAllBe(value => value < 0x80, "the script is ASCII: cmd.exe reads it in the active code page");
-        Read(UnattendedStart).ShouldContain(
-            "-ExecutionPolicy Bypass -File \"%~dp0AI\\Forge.AI.InterCom\\codex-unattended.ps1\"");
-        var script = RawBytes(Unattended);
-        script.ShouldAllBe(value => value < 0x80, "Windows PowerShell 5.1 reads a file without a BOM as ANSI");
-        script.ShouldNotContain((byte)'\r', "only a batch file is written with CRLF");
-        var record = JsonNode.Parse(Read(Record))!["files"]!;
-        record[UnattendedStart]!.GetValue<string>().ShouldBe(GeneratedFiles.Hash(Read(UnattendedStart)));
-        record[Unattended]!.GetValue<string>().ShouldBe(GeneratedFiles.Hash(Read(Unattended)));
     }
 
     [Fact]
