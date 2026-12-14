@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "isRoot": true,
+  "tools": {
+    "forge.ai.intercom": {
+      "version": "0.1.3",
+      "commands": [
+        "forge-intercom"
+      ],
+      "rollForward": false
+    }
+  }
+}

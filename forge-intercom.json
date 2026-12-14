@@ -1,0 +1,12 @@
+{
+  "requester": {
+    "id": "claude",
+    "name": "Claude"
+  },
+  "reviewer": {
+    "id": "aurora",
+    "name": "Aurora"
+  },
+  "mailboxName": "Forge.AI.InterCom",
+  "fallbackReviewer": "a Fable subagent, started with Claude Code's Agent tool and model \"fable\""
+}
