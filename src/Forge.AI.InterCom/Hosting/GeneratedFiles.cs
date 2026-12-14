@@ -40,6 +40,8 @@ internal static class GeneratedFiles
         new(".claude/commands/forge-intercom.watch.md", Templates.ClaudeCodeWatch, ClaudeCodeKit),
         new(Folder + "/codex.md", Templates.Codex, CodexKit),
         new("start_codex_intercom.bat", Templates.CodexStart, CodexKit, Crlf: true),
+        new(Folder + "/codex-unattended.ps1", Templates.CodexUnattended, CodexKit),
+        new("start_codex_intercom_unattended.bat", Templates.CodexUnattendedStart, CodexKit, Crlf: true),
     ];
 
     /// <summary>

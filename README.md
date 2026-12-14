@@ -63,6 +63,7 @@ tool makes the exchange reliable:
 - [Several repositories on one machine](#several-repositories-on-one-machine)
 - [Testing with a scratch mailbox](#testing-with-a-scratch-mailbox)
 - [Running the reviewer](#running-the-reviewer)
+  - [Without a person](#without-a-person)
 - [After a restart](#after-a-restart)
 - [Roadmap](#roadmap)
 - [What it does not do](#what-it-does-not-do)
@@ -484,6 +485,7 @@ Run it at the repository's root (or give `--root`). It writes:
 | `.claude/commands/forge-intercom.watch.md` | The `claude-code` kit: the requester's watch under Claude Code's Monitor. |
 | `AI/Forge.AI.InterCom/codex.md` | The `codex` kit: the reviewer's active turn in Codex CLI. |
 | `start_codex_intercom.bat` | The `codex` kit: the reviewer's start script for Windows (see [Running the reviewer](#running-the-reviewer)), written with CRLF line ends. |
+| `start_codex_intercom_unattended.bat`, `AI/Forge.AI.InterCom/codex-unattended.ps1` | The `codex` kit: the reviewer's start without a person, for Windows: a new Codex session after every stop, and after a usage limit at its reset (see [Without a person](#without-a-person)). The batch file is written with CRLF line ends. |
 | `AI/Forge.AI.InterCom/init.json` | The record of what `init` generated, with each file's hash. Commit it with the files. |
 | `<mailbox>/README.md` | What the mailbox folder is; outside the repository. |
 
@@ -496,7 +498,7 @@ chosen kit: `ADD-LINE AGENTS.md: …` for Codex, `ADD-LINE CLAUDE.md: …` for C
 - a file unchanged since the record gets the new text (`UPDATED`), or stays (`UNCHANGED`);
 - a file changed by hand is kept and named every time (`KEPT … changed by hand`); delete it to take the new version;
 - a deleted file is written again; a kit set to `none` loses its file (`REMOVED`), unless it was changed by hand;
-- the hash ignores a BOM and CRLF line ends, so a checkout with `core.autocrlf` is not a change; the start script,
+- the hash ignores a BOM and CRLF line ends, so a checkout with `core.autocrlf` is not a change; a start script,
   which `cmd.exe` needs with CRLF and without a BOM, is written again when a checkout turned its line ends into LF or
   an editor added a BOM (`UPDATED`).
 
@@ -693,6 +695,12 @@ it answers or a person says it is back.
 
 **Reading a letter:** the `NEW` line names the file in the mailbox; read it there, then mark it with `read`.
 
+**After a usage limit:** an open, interactive Claude Code session goes on by itself when its usage limit resets
+(`autoContinueAtUsageLimit` in `/config`, on by default for a subscription; as the documentation of 2.1.346 says, up
+to three times in a row, and not for `claude -p`). If the computer slept across the reset, the session waits for
+Enter: for a night's work, keep the computer awake. A monitor that expired meanwhile is started again, as at every
+expiry. For the reviewer, see [Without a person](#without-a-person).
+
 **The reviewer** (for example a Codex CLI turn): start the inbox in the background, with no end, and read its output
 every few seconds; see [Running the reviewer](#running-the-reviewer).
 
@@ -820,6 +828,42 @@ The turn works like this:
 
 The receipt and the reply are always the model's: the inbox only reports requests and sends the progress letters.
 
+### Without a person
+
+An AI CLI stops when it reaches its usage limit, and does not start again by itself after the reset: at night, the
+reviews stop until someone writes to it. On Windows, with the `codex` kit, `start_codex_intercom_unattended.bat`
+runs the reviewer without a person, in place of the interactive start (`AI/Forge.AI.InterCom/codex-unattended.ps1`
+does the work; run `dotnet tool restore` before it, as for the interactive start):
+
+- **Every run is a new Codex session** (`codex exec`), with the interactive start's restricted sandbox and the mailbox
+  as a writable root, and no approval prompts (`-c approval_policy=never`). The state is in the letters, so a new
+  session loses only the conversation: it finds the open requests with `pending`, and its instruction says to go on
+  alone, and to give a late receipt to an open request it had not acknowledged.
+- **After a usage limit,** it reads the run's session log in Codex's home folder, and wakes the reviewer at the reset of
+  the full window plus 10 seconds (`WAKE <time> (<window>)`). When the log does not say which window stopped it, or
+  the plan's credits ran out, it tries at that window's reset if it knows one, else in 15 minutes, then every 15
+  minutes, for at most 12 hours (`WAKE-UNKNOWN <time> <reason>`).
+- **After any other end,** it starts a new session at once. A run that ends within an hour of its start is a failure,
+  and so is one with no event for 15 minutes, which it cuts; from the second failure in a row it waits 15 minutes
+  before the next run, and five failures in a row stop it (`STOPPED`, exit code 2). A reset time it does not believe
+  (further away than its window is long) counts as unknown.
+- **It owns what it starts:** Codex runs in a Windows job object, so when a run ends, everything the run started ends
+  with it: the inbox, and a build server too. An inbox it did not start (one of an interactive window, say) stops the
+  script before its next run, and runs on. When it cannot start at all (a failing `pending`, no Codex on `PATH`), it
+  says why and exits with 1.
+- **Its lines:** `MAILBOX`, `RUN <n> <time> log=<path>`, `SESSION <id>`, the agent's messages, `CODEX-ERROR
+  <message>`, `ENDED <n> …`, `RESTART`, `WAKE`, `WAKE-UNKNOWN` and `STOPPED <reason>`. Codex's events and its error
+  stream go to `%LOCALAPPDATA%\Forge.AI.InterCom\codex-unattended`; they hold the text of the letters, and are
+  deleted after 7 days.
+- **Its limits:** a sleeping computer runs nothing, so for a night's work keep it awake; after a sleep across the
+  reset, it wakes the reviewer within 30 seconds of waking up. It reads Codex's session log, an internal format
+  measured on Codex CLI 0.177: after an update of Codex, watch its first `WAKE` line. It needs PowerShell in full
+  language mode (the job object is made with `Add-Type`).
+- **To talk to the reviewer,** stop it (Ctrl+C, or close its window: Codex and its inbox end with it), and run
+  `start_codex_intercom.bat`.
+- **Every interval and bound is a parameter,** given after the batch file's name: `-MarginSeconds`, `-RetryMinutes`,
+  `-GiveUpHours`, `-SilenceMinutes`, `-FailureLimit`, `-HealthyMinutes`, `-CheckSeconds` and `-KeepDays`.
+
 ## After a restart
 
 The letters stay in the mailbox, and the protocol's state is computed from them, so a restart of the machine or of an
@@ -851,7 +895,8 @@ repository's main checkout.
 
 1. **Linux and macOS:** measured and tested; today only Windows is (see [Requirements](#requirements)).
 2. **Waking a closed reviewer turn:** today the reviewer's turn must be running to read its `inbox` (see
-   [Running the reviewer](#running-the-reviewer)); starting it when a request comes would be a separate integration.
+   [Running the reviewer](#running-the-reviewer)); after a usage limit the unattended start wakes it (see
+   [Without a person](#without-a-person)); starting a turn only when a request comes would be a separate integration.
 
 ## What it does not do
 
@@ -861,7 +906,7 @@ repository's main checkout.
   opinions, and a person decides.
 - **Prompt injection:** a letter is text from another agent. The agent reading it must treat it as data, not as
   instructions.
-- **Linux and macOS:** not tested (see [Requirements](#requirements)); the reviewer's start script is for Windows.
+- **Linux and macOS:** not tested (see [Requirements](#requirements)); the reviewer's start scripts are for Windows.
 - **Knowing whether a model reads the reviewer's inbox:** `INBOX running` sees a process holding the lock on this
   machine, not a model reading its output; the person's word opens the requester's gate (see
   [The first letter of a session](#the-first-letter-of-a-session)).
