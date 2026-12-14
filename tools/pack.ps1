@@ -7,7 +7,7 @@
     The package's test and the release step (plan, chapter 19.5). Run it from a worktree, never from the main
     checkout (a built tree stalls the folder sync). Everything it builds, installs and runs lives in one scratch
     folder: its own NuGet package folder, CLI home, NuGet.Config, tool manifest and mailbox root. The user's own
-    package folder, tool resolver cache and Documents are only read, to prove they stayed untouched.
+    package folder, tool resolver cache, PATH and Documents are only read, to prove they stayed untouched.
 
     Every step prints one line with a fixed prefix; the first failure prints FAILED and exits with 1.
 
@@ -298,6 +298,30 @@ function Get-FileState([string] $path) {
     if (Test-Path $path -PathType Leaf) { Get-Sha256 ([System.IO.File]::ReadAllBytes($path)) } else { 'absent' }
 }
 
+# The user's PATH as the registry holds it: unexpanded, with its kind. Expanded, it would read this script's own
+# environment, which the script changes on the way (the fallback reviewer, 2026-12-14; plan, chapter 29).
+function Get-UserPath {
+    if (-not $IsWindows) { return [pscustomobject]@{ Kind = 'none'; Value = '' } }
+    $key = Get-Item 'HKCU:\Environment'
+    $value = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+    if ($null -eq $value) { return [pscustomobject]@{ Kind = 'absent'; Value = '' } }
+    [pscustomobject]@{ Kind = $key.GetValueKind('Path').ToString(); Value = $value }
+}
+
+# What changed in the user's PATH, or $null when nothing did.
+function Get-PathChange($before, $after) {
+    if ($after.Kind -ceq $before.Kind -and $after.Value -ceq $before.Value) { return $null }
+    $old = @($before.Value -split ';' | Where-Object { $_ })
+    $new = @($after.Value -split ';' | Where-Object { $_ })
+    $added = @($new | Where-Object { $_ -notin $old })
+    $removed = @($old | Where-Object { $_ -notin $new })
+    $parts = @()
+    if ($added.Count -gt 0) { $parts += 'added: ' + ($added -join '; ') }
+    if ($removed.Count -gt 0) { $parts += 'removed: ' + ($removed -join '; ') }
+    if ($parts.Count -eq 0) { $parts += "the same entries, their order, count, case or kind changed ($($after.Kind))" }
+    $parts -join '; '
+}
+
 # What the user's own dotnet and NuGet state looks like, to prove a run left it as it was: the entries and times of the
 # folders a dotnet or NuGet call without this script's variables would write into.
 function Get-UserStateFingerprint([string] $cliHome, [string] $packages, [string] $httpCache) {
@@ -348,6 +372,8 @@ $savedEnvironment = @{}
 $watchers = [System.Collections.Generic.List[object]]::new()
 $step = 'START'
 $exitCode = 1
+$userPathBefore = $null
+$pathReported = $false
 try {
     $repositoryRoot = Get-Git @('rev-parse', '--show-toplevel')
     $commonDir = Get-Git @('rev-parse', '--path-format=absolute', '--git-common-dir')
@@ -380,9 +406,13 @@ try {
             Set-Env $name $null
         }
     }
+    # A CLI home the SDK has not seen is its first use, and on Windows that adds <CLI home>\.dotnet\tools to the
+    # user's PATH: three entries for every run, left behind when the scratch folder goes.
+    # DOTNET_SKIP_FIRST_TIME_EXPERIENCE does not stop it, DOTNET_ADD_GLOBAL_TOOLS_TO_PATH does (measured on SDK
+    # 11.0.101, 2026-12-14; plan, chapter 29).
     $quiet = @{
         DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1'; DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'
-        DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
+        DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'; DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
     }
     foreach ($pair in $quiet.GetEnumerator()) {
         Set-Env $pair.Key $pair.Value
@@ -397,6 +427,7 @@ try {
     $userStateBefore = Get-UserStateFingerprint $userCliHome $userPackages $userHttpCache
     $documentsMailboxes = Join-Path ([System.Environment]::GetFolderPath('MyDocuments')) $PackageId
     $documentsBefore = Test-Path $documentsMailboxes
+    $userPathBefore = Get-UserPath
 
     # 1. Pack.
     # The build has a package folder, a CLI home and an HTTP cache of its own, and writes under the scratch folder
@@ -707,7 +738,14 @@ try {
         Fail ("the user's own package folder, CLI home or HTTP cache changed during the run (another dotnet " +
             'process may have written there: run it again)')
     }
-    Say "ISOLATION the user's package folder, CLI home, resolver cache, HTTP cache and Documents as before the run"
+    $pathChange = Get-PathChange $userPathBefore (Get-UserPath)
+    if ($null -ne $pathChange) {
+        $pathReported = $true
+        Fail ("the user's PATH changed during the run ($pathChange). The registry keeps the change: set the PATH " +
+            'right by hand. If another program changed it, run it again')
+    }
+    Say ("ISOLATION the user's package folder, CLI home, resolver cache, HTTP cache, PATH and Documents as before " +
+        'the run')
 
     # 9. Into the feed, last.
     $step = 'FEED'
@@ -737,6 +775,16 @@ catch {
 }
 finally {
     foreach ($watcher in $watchers) { Stop-Child $watcher.Process }
+    # A run that stopped before step 5 may have changed the PATH too: say so, once.
+    if ($null -ne $userPathBefore -and -not $pathReported) {
+        try {
+            $pathChange = Get-PathChange $userPathBefore (Get-UserPath)
+            if ($null -ne $pathChange) {
+                Say "PATH-CHANGED the user's PATH changed during the run ($pathChange): set it right by hand"
+            }
+        }
+        catch { Say "PATH-CHANGED the user's PATH could not be read again: $($_.Exception.Message)" }
+    }
     foreach ($pair in $savedEnvironment.GetEnumerator()) { Set-Variable-ForChildren $pair.Key $pair.Value }
     if ($null -ne $scratch -and (Test-Path $scratch)) {
         if ($KeepScratch) { Say "SCRATCH $scratch" }
